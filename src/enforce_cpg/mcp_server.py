@@ -1,4 +1,4 @@
-"""stdio MCP server exposing the 8 enforce-cpg tools.
+"""stdio MCP server exposing the 10 enforce-cpg tools.
 
 The transport layer is a thin shell. All tool behavior lives in ``Dispatcher``,
 which is transport-free, returns JSON strings, and never raises: a missing
@@ -49,6 +49,10 @@ class Dispatcher:
             if tool == "get_overview":
                 return json.dumps(query.get_overview(self.store, file=args.get("file"),
                                                      cls=args.get("cls")))
+            if tool == "audit_overrides":
+                return json.dumps(query.audit_overrides(self.store))
+            if tool == "mod_surface":
+                return json.dumps(query.mod_surface(self.store, args["source"]))
             return json.dumps({"results": [], "note": f"unknown tool {tool}"})
         except KeyError as e:
             return json.dumps({"results": [], "note": f"missing arg {e}"})
@@ -57,7 +61,7 @@ class Dispatcher:
 
 
 # Tool name -> (description, JSON input schema). Single auditable source of the
-# 8-tool surface; both list_tools and the docs derive from it.
+# 10-tool surface; both list_tools and the docs derive from it.
 _TOOL_SPECS: dict[str, tuple[str, dict]] = {
     "reindex": (
         "Rebuild the code property graph index. full=true forces a from-scratch rebuild; otherwise only changed files are re-indexed.",
@@ -145,11 +149,25 @@ _TOOL_SPECS: dict[str, tuple[str, dict]] = {
             },
         },
     ),
+    "audit_overrides": (
+        "Corpus-wide override audit: every place a modded layer overrides a method WITHOUT super, silently disabling every earlier layer (a common DayZ modding footgun).",
+        {"type": "object", "properties": {}},
+    ),
+    "mod_surface": (
+        "List every method a given source (mod) overrides that is also defined by another source — the mod's footprint on the shared class hierarchy.",
+        {
+            "type": "object",
+            "properties": {
+                "source": {"type": "string", "description": "Source/mod name (as configured in enforce-cpg.toml)."},
+            },
+            "required": ["source"],
+        },
+    ),
 }
 
 
 def build_server(cfg_path: Path):
-    """Build (but do not serve) a configured MCP ``Server`` exposing the 8 tools.
+    """Build (but do not serve) a configured MCP ``Server`` exposing the 10 tools.
 
     Kept separate from ``_run_stdio`` so the wiring can be exercised
     transport-free in tests.
