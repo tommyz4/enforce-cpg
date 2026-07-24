@@ -90,8 +90,9 @@ def _method_def(decl, src: bytes, owner: str, entry) -> Node | None:
     try:
         name_node = _field(decl, "f_name")
         name = _text(name_node, src)
-        params = _field(decl, "params")
-        signature = _text(params, src) if params is not None else ""
+        # `formal_parameters` is a node TYPE, not a field, so fetch by type.
+        param_nodes = _named_children(decl, NT["params"])
+        signature = _text(param_nodes[0], src) if param_nodes else ""
         return_type = _text(_field(decl, "f_return_type"), src)
         modifiers = _modifiers(decl, src, NT["method_modifier"])
         body = _field(decl, "f_body")
@@ -249,7 +250,10 @@ def extract_file(src: bytes, entry) -> list[Node]:
                 out.extend(_class_and_members(n, src, entry))
             elif n.type == NT["enum_decl"]:
                 out.extend(_enum(n, src, entry))
-            elif n.type == NT["typedef_decl"]:
+            elif n.type == NT["typedef_decl"] and _field(n, "f_alias") is not None:
+                # The anon `typedef` keyword token is also typed `typedef`; it
+                # has no `alias` field, so gating on the field skips it and keeps
+                # only the real declaration (works at any nesting level).
                 td = _typedef(n, src, entry)
                 if td is not None:
                     out.append(td)

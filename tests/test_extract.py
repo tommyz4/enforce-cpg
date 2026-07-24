@@ -35,3 +35,29 @@ def test_modded_without_super_flagged():
     speak = next(n for n in nodes if n.kind == "method_def" and n.name == "Speak")
     assert speak.attrs["calls_super"] is False
     assert any(n.kind == "enum" and n.name == "Mood" for n in nodes)
+
+
+class _FakeEntry:
+    def __init__(self, src_name="s", layer=0, path="mem.c"):
+        self.source_name = src_name
+        self.layer = layer
+        self.path = path
+
+
+def test_method_signature_includes_params():
+    src = b"class C { int Compute(int a, string b) { return a; } }"
+    nodes = extract_file(src, _FakeEntry())
+    m = next(n for n in nodes if n.kind == "method_def" and n.name == "Compute")
+    assert m.attrs["signature"] != ""
+    assert "int a" in m.attrs["signature"]
+    assert "string b" in m.attrs["signature"]
+
+
+def test_typedef_emits_single_node():
+    src = b"typedef int MyInt;"
+    nodes = extract_file(src, _FakeEntry())
+    typedefs = [n for n in nodes if n.kind == "typedef"]
+    assert len(typedefs) == 1
+    assert typedefs[0].name == "MyInt"
+    # No spurious empty-named typedef from the anon `typedef` keyword token.
+    assert all(n.name for n in typedefs)
