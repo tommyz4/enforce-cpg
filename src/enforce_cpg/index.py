@@ -24,31 +24,35 @@ def build_index(cfg: Config, *, full: bool = True) -> dict:
     n_nodes = 0
     reparsed = 0
     skipped = 0
-    for e in entries:
-        src = e.path.read_bytes()
-        if not full:
-            sha1 = hashlib.sha1(src).hexdigest()
-            if st.file_sha1(str(e.path)) == sha1:
-                skipped += 1
+    # Batch all node/diagnostic/file writes into one commit (issue #2) instead
+    # of one fsync per row. delete_file_nodes/add_node/set_file/add_diagnostic
+    # all defer inside the transaction and flush once at the end.
+    with st.transaction():
+        for e in entries:
+            src = e.path.read_bytes()
+            if not full:
+                sha1 = hashlib.sha1(src).hexdigest()
+                if st.file_sha1(str(e.path)) == sha1:
+                    skipped += 1
+                    continue
+                st.delete_file_nodes(str(e.path))
+            tree = parse(src)
+            if tree.root_node.has_error:
+                st.add_diagnostic(str(e.path), "parse_error", "tree-sitter ERROR node present")
+            try:
+                nodes = extract_file(src, e)
+            except Exception as ex:  # noqa: BLE001 — never crash the index
+                st.add_diagnostic(str(e.path), "extract_error", str(ex))
                 continue
-            st.delete_file_nodes(str(e.path))
-        tree = parse(src)
-        if tree.root_node.has_error:
-            st.add_diagnostic(str(e.path), "parse_error", "tree-sitter ERROR node present")
-        try:
-            nodes = extract_file(src, e)
-        except Exception as ex:  # noqa: BLE001 — never crash the index
-            st.add_diagnostic(str(e.path), "extract_error", str(ex))
-            continue
-        for n in nodes:
-            n.attrs["load_order"] = order.get(e.source_name, 0)
-            st.add_node(n)
-            n_nodes += 1
-        st.set_file(str(e.path),
-                    hashlib.sha1(src).hexdigest(),
-                    e.path.stat().st_mtime)
-        if not full:
-            reparsed += 1
+            for n in nodes:
+                n.attrs["load_order"] = order.get(e.source_name, 0)
+                st.add_node(n)
+                n_nodes += 1
+            st.set_file(str(e.path),
+                        hashlib.sha1(src).hexdigest(),
+                        e.path.stat().st_mtime)
+            if not full:
+                reparsed += 1
     try:
         from .resolve import resolve_all
         resolve_all(st, cfg)
