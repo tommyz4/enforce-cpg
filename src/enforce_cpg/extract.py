@@ -143,6 +143,7 @@ def _method_def(decl, src: bytes, owner: str, entry) -> Node | None:
                 "modifiers": modifiers,
                 "calls_super": calls_super,
                 "calls": calls,
+                "layer": entry.layer,
             },
         )
     except Exception:  # noqa: BLE001 — malformed method subtree must not crash the pass
