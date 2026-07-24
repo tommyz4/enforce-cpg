@@ -1,5 +1,6 @@
 import os
 import pathlib
+
 import pytest
 
 VANILLA = os.environ.get("ENFORCE_CPG_VANILLA")

@@ -49,7 +49,7 @@ def _field(n, key: str):
     """Safe child-by-field lookup keyed by our NODE_TYPES field name."""
     try:
         return n.child_by_field_name(NT[key])
-    except Exception:
+    except Exception:  # noqa: BLE001 — grammar shape varies; safe lookup must never raise
         return None
 
 
@@ -112,7 +112,7 @@ def _method_def(decl, src: bytes, owner: str, entry) -> Node | None:
                 "calls_super": calls_super,
             },
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 — malformed method subtree must not crash the pass
         return None
 
 
@@ -131,7 +131,7 @@ def _field_def(decl, src: bytes, owner: str, entry) -> Node | None:
             span=_span(decl),
             attrs={"type": ftype, "modifiers": modifiers},
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 — malformed field subtree must not crash the pass
         return None
 
 
@@ -173,7 +173,7 @@ def _class_and_members(decl, src: bytes, entry) -> list[Node]:
                     f = _field_def(child, src, name, entry)
                     if f is not None:
                         out.append(f)
-    except Exception:
+    except Exception:  # noqa: BLE001, S110 — partial extraction beats crashing the pass
         pass
     return out
 
@@ -211,7 +211,7 @@ def _enum(decl, src: bytes, entry) -> list[Node]:
                         attrs={"value": _text(mval, src) if mval is not None else ""},
                     )
                 )
-    except Exception:
+    except Exception:  # noqa: BLE001, S110 — partial extraction beats crashing the pass
         pass
     return out
 
@@ -237,7 +237,7 @@ def _typedef(decl, src: bytes, entry) -> Node | None:
             span=_span(decl),
             attrs={"target": target},
         )
-    except Exception:
+    except Exception:  # noqa: BLE001 — malformed typedef subtree must not crash the pass
         return None
 
 
@@ -266,6 +266,6 @@ def extract_file(src: bytes, entry) -> list[Node]:
                     gf = _global_func(n, src, entry)
                     if gf is not None:
                         out.append(gf)
-        except Exception:
+        except Exception:  # noqa: BLE001, S112 — one bad subtree must not abort the walk
             continue
     return out

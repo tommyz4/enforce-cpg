@@ -1,7 +1,8 @@
 import json
 import sqlite3
 from pathlib import Path
-from .model import Node, Edge, Span
+
+from .model import Edge, Node, Span
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS nodes(

@@ -1,4 +1,3 @@
-from pathlib import Path
 from enforce_cpg.config import load_config
 
 

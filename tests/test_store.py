@@ -1,9 +1,10 @@
-from enforce_cpg.model import Node, Edge, Span
+from enforce_cpg.model import Edge, Node, Span
 from enforce_cpg.store import Store
 
+
 def _node(**kw):
-    base = dict(id=None, kind="class", name="X", owner="", source_name="s",
-                file="f.c", span=Span(1, 0, 2, 0), attrs={})
+    base = {"id": None, "kind": "class", "name": "X", "owner": "", "source_name": "s",
+            "file": "f.c", "span": Span(1, 0, 2, 0), "attrs": {}}
     base.update(kw)
     return Node(**base)
 

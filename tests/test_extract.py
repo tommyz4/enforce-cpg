@@ -1,4 +1,5 @@
 from pathlib import Path
+
 from enforce_cpg.config import Source
 from enforce_cpg.discovery import discover
 from enforce_cpg.extract import extract_file
