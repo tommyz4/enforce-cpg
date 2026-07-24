@@ -29,6 +29,13 @@ class Store:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(str(path))
         self.db.row_factory = sqlite3.Row
+        # Multi-session safety: several MCP server processes point at the same
+        # index.db. WAL lets readers keep querying while another session writes
+        # (they see the last committed snapshot instead of erroring), and a
+        # busy_timeout makes a writer wait for the lock rather than immediately
+        # raising "database is locked". Requires a local filesystem (our case).
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.execute("PRAGMA busy_timeout=5000")
         self.db.executescript(_SCHEMA)
         self._autocommit = True
 
