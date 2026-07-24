@@ -95,3 +95,28 @@ def test_find_callers_of_speak(tmp_path):
         assert any(c["caller_method"] == "Tour" for c in callers)
     finally:
         caller.unlink()
+
+
+def test_find_references_to_speak(tmp_path):
+    caller = FIX / "vanilla" / "3_Game" / "Caller.c"
+    caller.write_text("class Zoo { void Tour(Animal a) { a.Speak(); } }")
+    try:
+        cfg = _cfg(tmp_path)
+        build_index(cfg, full=True)
+        st = Store(cfg.db_path)
+        refs = query.find_references(st, "Speak")
+        assert refs, "expected at least one reference to Speak"
+        for r in refs:
+            assert set(r.keys()) == {"file", "line", "via", "from"}
+        # the actual call site a.Speak() inside Zoo::Tour must show up as a
+        # CALLS reference — this is the behavior find_references exists for.
+        call_rows = [r for r in refs if r["via"] == "CALLS"]
+        assert any(r["from"] == "Zoo::Tour" for r in call_rows)
+        assert all(r["file"].endswith("Caller.c") for r in call_rows)
+        # the class's own DECLARES edge to its Speak method also resolves by
+        # name, per find_references' documented "any edge whose resolved dst
+        # node has that name" behavior.
+        declares_rows = [r for r in refs if r["via"] == "DECLARES"]
+        assert any(r["from"] == "Animal" for r in declares_rows)
+    finally:
+        caller.unlink()
