@@ -1,0 +1,14 @@
+[project]
+name = "my-server"
+db_path = ".enforce-cpg/index.db"
+
+# ORDERED: earlier = loaded first = base precedence. This IS your -mod= order.
+[[sources]]
+name = "vanilla"
+kind = "core"
+path = "/path/to/vanilla_scripts"
+
+[[sources]]
+name = "MyMod"
+kind = "mod"
+path = "/path/to/MyMod/Scripts"
