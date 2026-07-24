@@ -86,6 +86,37 @@ def _calls_super(body, method_name: str) -> bool:
     return False
 
 
+def _calls(body) -> list[str]:
+    """De-duplicated names of methods/functions invoked in ``body``.
+
+    Walks ``invokation`` nodes and reads the called name straight off the
+    ``invoked`` field — for both member calls (``a.Speak()``, where
+    ``invoked`` is the ``Speak`` identifier and ``instance`` is ``a``) and
+    bare global calls (``Foo()``, where ``invoked`` is ``Foo`` with no
+    ``instance``); verified against live parse trees, see grammar-notes.
+    Does not descend into nested method/class decls (out of scope for
+    "this method's own body").
+    """
+    if body is None:
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    stack = [body]
+    while stack:
+        n = stack.pop()
+        if n.type in (NT["method_decl"], NT["class_decl"]):
+            continue  # nested decls are out of scope for this method's calls
+        if n.type == NT["call_expr"]:
+            invoked = _field(n, "f_invoked")
+            if invoked is not None:
+                name = invoked.text.decode("utf-8", "replace")
+                if name and name not in seen:
+                    seen.add(name)
+                    out.append(name)
+        stack.extend(n.children)
+    return out
+
+
 def _method_def(decl, src: bytes, owner: str, entry) -> Node | None:
     try:
         name_node = _field(decl, "f_name")
@@ -97,6 +128,7 @@ def _method_def(decl, src: bytes, owner: str, entry) -> Node | None:
         modifiers = _modifiers(decl, src, NT["method_modifier"])
         body = _field(decl, "f_body")
         calls_super = _calls_super(body, name)
+        calls = _calls(body)
         return Node(
             id=None,
             kind="method_def",
@@ -110,6 +142,7 @@ def _method_def(decl, src: bytes, owner: str, entry) -> Node | None:
                 "return_type": return_type,
                 "modifiers": modifiers,
                 "calls_super": calls_super,
+                "calls": calls,
             },
         )
     except Exception:  # noqa: BLE001 — malformed method subtree must not crash the pass

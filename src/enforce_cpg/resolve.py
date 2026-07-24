@@ -50,3 +50,21 @@ def resolve_all(store, cfg) -> None:
         _ref(fld, fld.attrs.get("type", ""))
     for meth in store.nodes(kind="method_def"):
         _ref(meth, meth.attrs.get("return_type", ""))
+
+    # CALLS: method_def -> target method_def (any class, matched by name) or
+    # global_function. Ambiguous name (multiple classes define the same
+    # method name) -> one edge per target. No target -> dst_id=None with
+    # attrs["raw"] so the call site is never silently dropped.
+    methods_by_name: dict[str, list] = {}
+    for m in store.nodes(kind="method_def"):
+        methods_by_name.setdefault(m.name, []).append(m)
+    funcs_by_name = {f.name: f for f in store.nodes(kind="global_function")}
+    for caller in store.nodes(kind="method_def"):
+        for callee in caller.attrs.get("calls", []):
+            targets = methods_by_name.get(callee) or (
+                [funcs_by_name[callee]] if callee in funcs_by_name else [])
+            if targets:
+                for t in targets:
+                    store.add_edge(Edge(caller.id, t.id, "CALLS", {"name": callee}))
+            else:
+                store.add_edge(Edge(caller.id, None, "CALLS", {"raw": callee}))

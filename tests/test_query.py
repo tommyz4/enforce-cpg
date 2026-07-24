@@ -1,9 +1,10 @@
 from pathlib import Path
 
 from enforce_cpg import query
-from enforce_cpg.config import Source
+from enforce_cpg.config import Source, load_config
 from enforce_cpg.discovery import discover
 from enforce_cpg.extract import extract_file
+from enforce_cpg.index import build_index
 from enforce_cpg.store import Store
 
 FIX = Path(__file__).parent / "fixtures" / "mini"
@@ -65,3 +66,32 @@ def test_get_overview_by_class_spans_sources(tmp_path):
     # all three sources.
     assert sum(1 for r in rows if r["kind"] == "class_fragment") == 3
     assert sum(1 for r in rows if r["name"] == "Speak") == 3
+
+
+def _cfg(tmp_path, extra=""):
+    db = tmp_path / "db.sqlite"
+    c = tmp_path / "c.toml"
+    c.write_text(f'''
+[project]
+name="mini"
+db_path="{db}"
+[[sources]]
+name="vanilla"
+kind="core"
+path="{FIX/'vanilla'}"
+{extra}
+''')
+    return load_config(c)
+
+
+def test_find_callers_of_speak(tmp_path):
+    caller = FIX / "vanilla" / "3_Game" / "Caller.c"
+    caller.write_text("class Zoo { void Tour(Animal a) { a.Speak(); } }")
+    try:
+        cfg = _cfg(tmp_path)
+        build_index(cfg, full=True)
+        st = Store(cfg.db_path)
+        callers = query.find_callers(st, "Animal", "Speak", depth=1)
+        assert any(c["caller_method"] == "Tour" for c in callers)
+    finally:
+        caller.unlink()
