@@ -35,6 +35,10 @@ class Store:
             self.db.execute(f"DELETE FROM {t}")
         self.db.commit()
 
+    def clear_edges(self) -> None:
+        self.db.execute("DELETE FROM edges")
+        self.db.commit()
+
     def add_node(self, n: Node) -> int:
         cur = self.db.execute(
             "INSERT INTO nodes(kind,name,owner,source_name,file,sl,sc,el,ec,attrs)"
