@@ -1,4 +1,8 @@
-# enforce-cpg
+<p align="center">
+  <img src="assets/logo.svg" alt="enforce-cpg — Code Property Graph for Enforce Script" width="460">
+</p>
+
+<h1 align="center">enforce-cpg</h1>
 
 A Code Property Graph (CPG) MCP server for **DayZ Enforce Script**.
 

@@ -1,0 +1,38 @@
+<svg width="160" height="160" viewBox="0 0 160 160" fill="none" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="enforce-cpg mark">
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="160" y2="160" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0C1524"/>
+      <stop offset="1" stop-color="#111F33"/>
+    </linearGradient>
+    <linearGradient id="chain" x1="52" y1="118" x2="116" y2="42" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#64748B"/>
+      <stop offset="0.55" stop-color="#38BDF8"/>
+      <stop offset="1" stop-color="#22D3EE"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(114 44) scale(34)">
+      <stop stop-color="#22D3EE" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#22D3EE" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <rect x="2" y="2" width="156" height="156" rx="36" fill="url(#tile)" stroke="#1E2E45" stroke-width="2"/>
+
+  <!-- faint satellite edges (references / callers) -> gives the graph feel -->
+  <path d="M52 116 L30 128" stroke="#2A3B55" stroke-width="3" stroke-linecap="round"/>
+  <path d="M82 82 L128 100" stroke="#2A3B55" stroke-width="3" stroke-linecap="round"/>
+  <circle cx="28" cy="130" r="6" fill="#243349" stroke="#33475F" stroke-width="2"/>
+  <circle cx="132" cy="102" r="7" fill="#243349" stroke="#33475F" stroke-width="2"/>
+
+  <!-- the override stack: base -> modded -> resolved (main chain) -->
+  <path d="M52 114 L82 82 L114 46" stroke="url(#chain)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- glow behind the resolved node -->
+  <circle cx="114" cy="44" r="30" fill="url(#glow)"/>
+
+  <!-- base node (vanilla / lowest precedence) -->
+  <circle cx="50" cy="116" r="13" fill="#1B2A40" stroke="#475569" stroke-width="3"/>
+  <!-- modded layer node -->
+  <circle cx="82" cy="82" r="13" fill="#F59E0B" stroke="#FBBF24" stroke-width="2"/>
+  <!-- resolved / effective node (top of stack) -->
+  <circle cx="114" cy="44" r="16" fill="#22D3EE" stroke="#A5F3FC" stroke-width="2.5"/>
+</svg>
