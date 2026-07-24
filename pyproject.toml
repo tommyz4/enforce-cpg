@@ -26,6 +26,10 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/enforce_cpg"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"LICENSE" = "enforce_cpg/LICENSE"
+"NOTICE" = "enforce_cpg/NOTICE"
+
 [tool.uv.sources]
 tree-sitter-enforce = { git = "https://github.com/simonvic/tree-sitter-enforce" }
 
