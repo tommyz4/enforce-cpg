@@ -122,6 +122,37 @@ def get_inheritance(store, cls, method=None) -> dict:
     return result
 
 
+def resolve_method(store, cls, method) -> dict:
+    """Resolve the modded-class override stack for ``cls::method``.
+
+    Returns ``{"stack": [...], "cut_chains": [...]}``. ``stack`` is ordered
+    base-first then by load order (see ``resolve.override_stack``); each entry
+    is ``{order, class, source, load_order, layer, file, line, calls_super,
+    is_base}``. ``cut_chains`` reports every non-base override that does NOT
+    call ``super`` — at runtime such an override disables every earlier layer.
+    """
+    from .resolve import _build_base_map, _is_base_def, override_stack
+
+    base_map = _build_base_map(store)
+    stack_nodes = override_stack(store, cls, method, base_map)
+    stack, cut = [], []
+    for i, m in enumerate(stack_nodes):
+        is_base = _is_base_def(store, m, base_map)
+        entry = {"order": i, "class": m.owner, "source": m.source_name,
+                 "load_order": m.attrs.get("load_order", 0),
+                 "layer": m.attrs.get("layer", 0),
+                 "file": m.file, "line": m.span.start_line,
+                 "calls_super": bool(m.attrs.get("calls_super", False)),
+                 "is_base": is_base}
+        stack.append(entry)
+        if not is_base and not entry["calls_super"]:
+            cut.append({"class": m.owner, "source": m.source_name, "file": m.file,
+                        "line": m.span.start_line,
+                        "note": "overrides without super — every earlier layer "
+                                "is disabled at runtime"})
+    return {"stack": stack, "cut_chains": cut}
+
+
 def impact_of_change(store, cls, member) -> dict:
     """Blast radius of changing ``cls::member``: transitive callers plus
     every ``REFERENCES_TYPE`` edge pointing at ``cls``.

@@ -1,4 +1,5 @@
 from pathlib import Path
+
 from enforce_cpg.config import load_config
 from enforce_cpg.index import build_index
 from enforce_cpg.store import Store

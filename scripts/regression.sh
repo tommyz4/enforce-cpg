@@ -37,3 +37,24 @@ echo "$SMOKE_OUT" | grep -q "Speak" || {
     exit 1
 }
 echo "regression: end-to-end index + find-symbol smoke OK"
+
+# --- Override engine smoke: resolve_method Animal Speak must flag modB cut chain ---
+# No resolve-method CLI subcommand exists yet (that wiring lands in Task 14), so
+# drive the query layer directly against the mini index built above.
+uv run python -c "
+import sys
+from enforce_cpg.config import load_config
+from enforce_cpg.store import Store
+from enforce_cpg import query
+cfg = load_config('$SMOKE_CFG')
+st = Store(cfg.db_path)
+res = query.resolve_method(st, 'Animal', 'Speak')
+order = [(e['source'], e['is_base']) for e in res['stack']]
+if order != [('vanilla', True), ('modA', False), ('modB', False)]:
+    print('regression: override stack order wrong ->', order, file=sys.stderr)
+    sys.exit(1)
+if not any(cc['source'] == 'modB' for cc in res['cut_chains']):
+    print('regression: modB cut chain not reported', file=sys.stderr)
+    sys.exit(1)
+print('regression: override engine resolve_method cut-chain smoke OK')
+"
