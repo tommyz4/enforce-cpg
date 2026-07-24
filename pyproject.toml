@@ -1,0 +1,29 @@
+[project]
+name = "enforce-cpg"
+version = "0.1.0"
+description = "Code Property Graph MCP server for DayZ Enforce Script"
+requires-python = ">=3.12"
+authors = [{ name = "tommyz4" }]
+license = "AAL"
+classifiers = [
+    "License :: OSI Approved :: Attribution Assurance License",
+    "Programming Language :: Python :: 3.12",
+]
+dependencies = [
+    "tree-sitter>=0.23",
+    "mcp>=1.2",
+]
+
+[project.scripts]
+enforce-cpg = "enforce_cpg.cli:main"
+enforce-cpg-mcp = "enforce_cpg.mcp_server:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/enforce_cpg"]
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.6"]
