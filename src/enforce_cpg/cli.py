@@ -19,6 +19,10 @@ def main(argv=None) -> int:
     pi.add_argument("--config", default="enforce-cpg.toml")
     pi.add_argument("--full", action="store_true")
 
+    pr = sub.add_parser("reindex")
+    pr.add_argument("--config", default="enforce-cpg.toml")
+    pr.add_argument("--full", action="store_true")
+
     pf = sub.add_parser("find-symbol")
     pf.add_argument("name")
     pf.add_argument("--kind")
@@ -34,6 +38,11 @@ def main(argv=None) -> int:
         print(f"enforce-cpg {__version__}\n{ATTRIBUTION}")
         return 0
     if args.cmd == "index":
+        cfg = load_config(Path(args.config))
+        print(ATTRIBUTION)
+        print(json.dumps(build_index(cfg, full=args.full)))
+        return 0
+    if args.cmd == "reindex":
         cfg = load_config(Path(args.config))
         print(ATTRIBUTION)
         print(json.dumps(build_index(cfg, full=args.full)))
