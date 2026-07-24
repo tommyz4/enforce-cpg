@@ -22,7 +22,7 @@ def get_overview(store, *, file=None, cls=None) -> list[dict]:
     return [_fmt(n) for n in sorted(rows, key=lambda n: n.span.start_line)]
 
 
-def find_references(store, name, kind=None) -> list[dict]:
+def find_references(store, name, kind=None, include_declarations=False) -> list[dict]:
     """Every edge referencing ``name`` — resolved (dst node matches) or not
     (unresolved edge whose ``attrs["raw"]`` matches). ``kind``, when given,
     restricts to references whose *resolved* target is of that node kind
@@ -30,10 +30,16 @@ def find_references(store, name, kind=None) -> list[dict]:
     unresolved (raw) edges are skipped when ``kind`` is set since their
     target kind is unknown. Each row describes the referencing site:
     ``{file, line, via, from}``.
+
+    By default a class's own ``DECLARES`` edge to its member is excluded — a
+    declaration is not a usage, so "find references" means call/type/override
+    sites. Pass ``include_declarations=True`` to include declaration sites too.
     """
     by_id = {n.id: n for n in store.nodes()}
     rows = []
     for e in store.edges():
+        if e.kind == "DECLARES" and not include_declarations:
+            continue
         raw = e.attrs.get("raw") or e.attrs.get("name")
         dst = by_id.get(e.dst_id)
         if kind is not None and (dst is None or dst.kind != kind):
@@ -168,3 +174,53 @@ def impact_of_change(store, cls, member) -> dict:
                 type_refs.append({"file": src.file, "line": src.span.start_line,
                                   "from": f"{src.owner}::{src.name}".strip(":")})
     return {"callers": callers, "type_refs": type_refs}
+
+
+def audit_overrides(store) -> list[dict]:
+    """Corpus-wide override audit (issue #7): every place a modded layer
+    overrides without ``super``, disabling every earlier layer. One in-memory
+    pass over ``method_def``s (no per-pair rescan). Each row:
+    ``{class, method, source, file, line, disabled_layers, note}``.
+    """
+    from .resolve import _build_base_map, _is_base_from_map, _stack_key
+    base_map = _build_base_map(store)
+    groups: dict = {}
+    for m in store.nodes(kind="method_def"):
+        groups.setdefault((m.owner, m.name), []).append(m)
+    out = []
+    for (owner, name), defs in groups.items():
+        if len(defs) < 2:
+            continue
+        stack = sorted(defs, key=lambda m: _stack_key(m, base_map))
+        for i, m in enumerate(stack):
+            if _is_base_from_map(m, base_map):
+                continue
+            if not bool(m.attrs.get("calls_super", False)):
+                out.append({
+                    "class": owner, "method": name, "source": m.source_name,
+                    "file": m.file, "line": m.span.start_line,
+                    "disabled_layers": i,
+                    "note": f"overrides without super — the {i} earlier "
+                            "layer(s) are disabled at runtime",
+                })
+    return out
+
+
+def mod_surface(store, source) -> list[dict]:
+    """Every method a given ``source`` overrides that is also defined by another
+    source (issue #7) — the mod's footprint on the shared class hierarchy. Each
+    row: ``{class, method, overrides_from}`` (the other sources for that
+    method, in load order)."""
+    groups: dict = {}
+    for m in store.nodes(kind="method_def"):
+        groups.setdefault((m.owner, m.name), []).append(m)
+    out = []
+    for (owner, name), defs in groups.items():
+        srcs = {m.source_name for m in defs}
+        if source in srcs and len(srcs) > 1:
+            others = sorted(
+                {m.source_name for m in defs} - {source},
+                key=lambda s: min(m.attrs.get("load_order", 0)
+                                  for m in defs if m.source_name == s))
+            out.append({"class": owner, "method": name, "overrides_from": others})
+    return out

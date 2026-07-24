@@ -14,3 +14,22 @@ def test_discovers_and_tags_layer(tmp_path):
     assert by_name["Player.c"].layer_name == "4_World"
     assert by_name["loose.c"].layer == 0
     assert all(e.source_name == "Mod" for e in entries)
+
+
+def test_excludes_default_and_config_dirs(tmp_path):
+    good = tmp_path / "Scripts" / "4_World"
+    good.mkdir(parents=True)
+    (good / "Player.c").write_text("class PlayerBase {}")
+    # vendored C under a default-excluded dir (.venv) — must be skipped
+    venv = tmp_path / ".venv" / "lib"
+    venv.mkdir(parents=True)
+    (venv / "_speedups.c").write_text("int main(){return 0;}")
+    # a dir excluded via config
+    vendor = tmp_path / "thirdparty"
+    vendor.mkdir()
+    (vendor / "x.c").write_text("class X {}")
+    src = Source("Mod", "mod", tmp_path, 0)
+    names = {e.path.name for e in discover([src], exclude=["thirdparty"])}
+    assert "Player.c" in names
+    assert "_speedups.c" not in names  # default exclude (.venv)
+    assert "x.c" not in names          # config exclude

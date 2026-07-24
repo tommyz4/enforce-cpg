@@ -113,13 +113,63 @@ def test_find_references_to_speak(tmp_path):
         call_rows = [r for r in refs if r["via"] == "CALLS"]
         assert any(r["from"] == "Zoo::Tour" for r in call_rows)
         assert all(r["file"].endswith("Caller.c") for r in call_rows)
-        # the class's own DECLARES edge to its Speak method also resolves by
-        # name, per find_references' documented "any edge whose resolved dst
-        # node has that name" behavior.
-        declares_rows = [r for r in refs if r["via"] == "DECLARES"]
-        assert any(r["from"] == "Animal" for r in declares_rows)
+        # DECLARES (the class declaring its own Speak) is a declaration, not a
+        # usage, so it's excluded by default and only appears when opted in.
+        assert all(r["via"] != "DECLARES" for r in refs)
+        with_decl = query.find_references(st, "Speak", include_declarations=True)
+        assert any(r["via"] == "DECLARES" and r["from"] == "Animal" for r in with_decl)
     finally:
         caller.unlink()
+
+
+def test_calls_narrowed_by_receiver_type(tmp_path):
+    """a.Speak() on a typed receiver must link only to that type's method, not
+    every same-named method across unrelated classes (issue #3)."""
+    f = FIX / "vanilla" / "3_Game" / "Pets.c"
+    f.write_text(
+        "class Cat { void Meow() {} }\n"
+        "class Dog { void Meow() {} }\n"
+        "class Owner { void Pet(Cat c) { c.Meow(); } }\n"
+    )
+    try:
+        cfg = _cfg(tmp_path)
+        build_index(cfg, full=True)
+        st = Store(cfg.db_path)
+        cat = {f"{c['caller_class']}::{c['caller_method']}"
+               for c in query.find_callers(st, "Cat", "Meow")}
+        dog = {f"{c['caller_class']}::{c['caller_method']}"
+               for c in query.find_callers(st, "Dog", "Meow")}
+        assert "Owner::Pet" in cat        # c:Cat -> Cat.Meow
+        assert "Owner::Pet" not in dog     # narrowing excludes the unrelated Dog.Meow
+    finally:
+        f.unlink()
+
+
+def test_super_call_resolves_to_parent_not_self(tmp_path):
+    """super.Go() inside Sub::Go must link to Base::Go (the parent), never to
+    Sub::Go itself — no CALLS self-loop (issue #3)."""
+    f = FIX / "vanilla" / "3_Game" / "Inherit.c"
+    f.write_text(
+        "class Base { void Go() {} }\n"
+        "class Sub : Base { override void Go() { super.Go(); } }\n"
+    )
+    try:
+        cfg = _cfg(tmp_path)
+        build_index(cfg, full=True)
+        st = Store(cfg.db_path)
+        by_id = {n.id: n for n in st.nodes()}
+        # no self-loops anywhere
+        for m in st.nodes(kind="method_def"):
+            assert not [e for e in st.edges(kind="CALLS", src_id=m.id) if e.dst_id == m.id], \
+                f"CALLS self-loop on {m.owner}::{m.name}"
+        # super.Go() resolves up to Base::Go
+        sub_go = next(n for n in st.nodes(kind="method_def")
+                      if n.owner == "Sub" and n.name == "Go")
+        targets = {by_id[e.dst_id].owner for e in st.edges(kind="CALLS", src_id=sub_go.id)
+                   if e.dst_id}
+        assert targets == {"Base"}
+    finally:
+        f.unlink()
 
 
 def test_inheritance_and_impact(tmp_path):

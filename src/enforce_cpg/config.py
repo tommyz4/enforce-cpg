@@ -1,5 +1,5 @@
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 
@@ -16,6 +16,7 @@ class Config:
     name: str
     db_path: Path
     sources: list[Source]
+    exclude: list[str] = field(default_factory=list)
 
 
 def load_config(path: Path) -> Config:
@@ -29,4 +30,5 @@ def load_config(path: Path) -> Config:
         name=project.get("name", "unnamed"),
         db_path=Path(project.get("db_path", ".enforce-cpg/index.db")),
         sources=sources,
+        exclude=list(project.get("exclude", [])),
     )

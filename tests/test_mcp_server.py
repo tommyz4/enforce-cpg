@@ -74,7 +74,7 @@ def test_unknown_tool_degrades(tmp_path):
     assert "unknown tool" in out.get("note", "")
 
 
-def test_build_server_lists_eight_tools(tmp_path):
+def test_build_server_lists_all_tools(tmp_path):
     cfg_path = _cfg(tmp_path)
     build_index(load_config(cfg_path), full=True)
     server = mcp_server.build_server(cfg_path)
@@ -91,6 +91,7 @@ def test_build_server_lists_eight_tools(tmp_path):
     assert names == sorted([
         "reindex", "find_symbol", "find_references", "find_callers",
         "resolve_method", "get_inheritance", "impact_of_change", "get_overview",
+        "audit_overrides", "mod_surface", "doctor", "ingest",
     ])
     # Attribution exposed over the protocol via instructions.
     from enforce_cpg import ATTRIBUTION

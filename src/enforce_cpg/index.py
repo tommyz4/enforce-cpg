@@ -20,7 +20,7 @@ def build_index(cfg: Config, *, full: bool = True) -> dict:
     if full:
         st.reset()
     order = {s.name: s.load_order for s in cfg.sources}
-    entries = discover(cfg.sources)
+    entries = discover(cfg.sources, cfg.exclude)
     n_nodes = 0
     reparsed = 0
     skipped = 0

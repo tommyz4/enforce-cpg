@@ -65,18 +65,26 @@ uv run enforce-cpg index --config enforce-cpg.toml --full
 
 ## Tools
 
-Once registered with an MCP client, enforce-cpg exposes 8 tools:
+Once registered with an MCP client, enforce-cpg exposes 12 tools:
 
 | Tool | Description |
 | --- | --- |
 | `reindex` | Rebuild the code property graph index. `full=true` forces a from-scratch rebuild; otherwise only changed files are re-indexed. |
 | `find_symbol` | Find declarations of a symbol by name (optionally filtered by kind). |
-| `find_references` | Find references to a symbol by name (optionally filtered by kind). |
+| `find_references` | Find references to a symbol by name (optionally filtered by kind; declaration sites excluded by default). |
 | `find_callers` | Find callers of a class method, transitively up to the given depth. |
-| `resolve_method` | Resolve a method call to its override stack across the source layers (core -> mods), in resolution order. |
+| `resolve_method` | Resolve a method call to its override stack across the source layers (core -> mods), in resolution order, flagging cut chains. |
 | `get_inheritance` | Get the inheritance chain for a class, optionally scoped to a method. |
 | `impact_of_change` | Estimate the blast radius of changing a class member. |
 | `get_overview` | Get a structural overview of a file or a class. |
+| `audit_overrides` | Corpus-wide override audit: every modded layer that overrides without `super`, silently disabling earlier layers. |
+| `mod_surface` | Every method a given source overrides that another source also defines — the mod's footprint on the shared hierarchy. |
+| `doctor` | Setup + index-health report: sources resolved, per-source parse coverage, missing-vanilla warning, diagnostics, unresolved hotspots. |
+| `ingest` | Register a source from an extracted directory (always) or a `.pbo` (de-rapified if a tool is available), copied under `.enforce-cpg/sources/` with the `[[sources]]` entry added. |
+
+The same surface is available on the CLI (`enforce-cpg find-symbol`,
+`… audit`, `… mod-surface --source <name>`, `… doctor`,
+`… ingest <path> --name <n> --kind core|mod`, …).
 
 Every tool degrades honestly instead of crashing: an unresolved symbol or
 a missing argument returns `{"results": [], "note": "..."}` rather than an
