@@ -22,7 +22,7 @@ def get_overview(store, *, file=None, cls=None) -> list[dict]:
     return [_fmt(n) for n in sorted(rows, key=lambda n: n.span.start_line)]
 
 
-def find_references(store, name, kind=None) -> list[dict]:
+def find_references(store, name, kind=None, include_declarations=False) -> list[dict]:
     """Every edge referencing ``name`` — resolved (dst node matches) or not
     (unresolved edge whose ``attrs["raw"]`` matches). ``kind``, when given,
     restricts to references whose *resolved* target is of that node kind
@@ -30,10 +30,16 @@ def find_references(store, name, kind=None) -> list[dict]:
     unresolved (raw) edges are skipped when ``kind`` is set since their
     target kind is unknown. Each row describes the referencing site:
     ``{file, line, via, from}``.
+
+    By default a class's own ``DECLARES`` edge to its member is excluded — a
+    declaration is not a usage, so "find references" means call/type/override
+    sites. Pass ``include_declarations=True`` to include declaration sites too.
     """
     by_id = {n.id: n for n in store.nodes()}
     rows = []
     for e in store.edges():
+        if e.kind == "DECLARES" and not include_declarations:
+            continue
         raw = e.attrs.get("raw") or e.attrs.get("name")
         dst = by_id.get(e.dst_id)
         if kind is not None and (dst is None or dst.kind != kind):

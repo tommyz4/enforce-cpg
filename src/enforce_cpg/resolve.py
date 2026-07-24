@@ -95,6 +95,58 @@ def resolve_all(store, cfg) -> None:
     for m in methods:
         methods_by_name.setdefault(m.name, []).append(m)
 
+    # Inheritance maps (for CALLS receiver-type narrowing, issue #3).
+    extends_of: dict[str, str] = {}
+    for f in frags:
+        base = f.attrs.get("extends") or ""
+        if base:
+            extends_of[f.name] = base
+    children_of: dict[str, set] = {}
+    for sub, base in extends_of.items():
+        children_of.setdefault(base, set()).add(sub)
+    fields_by_owner: dict[str, dict] = {}
+    for fld in fields:
+        fields_by_owner.setdefault(fld.owner, {}).setdefault(fld.name, fld.attrs.get("type", ""))
+
+    def _ancestors(t: str) -> set:
+        out, cur, seen = set(), t, set()
+        while cur in extends_of and cur not in seen:
+            seen.add(cur)
+            cur = extends_of[cur]
+            out.add(cur)
+        return out
+
+    def _descendants(t: str) -> set:
+        out, stack = set(), [t]
+        while stack:
+            cur = stack.pop()
+            for ch in children_of.get(cur, ()):
+                if ch not in out:
+                    out.add(ch)
+                    stack.append(ch)
+        return out
+
+    def _call_targets(caller, call):
+        """Resolve a call's targets, narrowed by receiver type where known."""
+        name, recv, var = call["name"], call.get("recv", ""), call.get("var", "")
+        scope = None
+        if recv == "this":
+            scope = {caller.owner} | _ancestors(caller.owner)
+        elif recv == "super":
+            scope = _ancestors(caller.owner)
+        elif recv == "var":
+            env = dict(caller.attrs.get("param_types", {}))
+            for fn, ft in fields_by_owner.get(caller.owner, {}).items():
+                env.setdefault(fn, ft)
+            rtype = env.get(var)
+            if rtype:
+                scope = {rtype} | _ancestors(rtype) | _descendants(rtype)
+        if scope is not None:
+            return [m for m in methods_by_name.get(name, []) if m.owner in scope]
+        # Unknown receiver type -> fall back to name-only (never worse than before).
+        return methods_by_name.get(name, []) or (
+            [funcs_by_name[name]] if name in funcs_by_name else [])
+
     with store.transaction():
         # DECLARES: class_fragment -> its members (same file, owner==class name)
         for m in all_nodes:
@@ -121,18 +173,21 @@ def resolve_all(store, cfg) -> None:
         for meth in methods:
             _ref(meth, meth.attrs.get("return_type", ""))
 
-        # CALLS: method_def -> target method_def (any class, matched by name) or
-        # global_function. Ambiguous name -> one edge per target. No target ->
-        # dst_id=None with attrs["raw"] so the call site is never silently dropped.
+        # CALLS: method_def -> target method_def, narrowed by the receiver's
+        # static type where known (issue #3) so a.Speak() links only to Speak on
+        # a's type hierarchy, not every same-named method. Unknown receiver ->
+        # name-only fallback. A method never links to itself (kills the
+        # super.<same-name>() self-loop; SUPER_CALL already models that layer).
+        # No target -> dst_id=None with attrs["raw"] so the call is never dropped.
         for caller in methods:
-            for callee in caller.attrs.get("calls", []):
-                targets = methods_by_name.get(callee) or (
-                    [funcs_by_name[callee]] if callee in funcs_by_name else [])
+            for call in caller.attrs.get("calls", []):
+                name = call["name"]
+                targets = [t for t in _call_targets(caller, call) if t.id != caller.id]
                 if targets:
                     for t in targets:
-                        store.add_edge(Edge(caller.id, t.id, "CALLS", {"name": callee}))
+                        store.add_edge(Edge(caller.id, t.id, "CALLS", {"name": name}))
                 else:
-                    store.add_edge(Edge(caller.id, None, "CALLS", {"raw": callee}))
+                    store.add_edge(Edge(caller.id, None, "CALLS", {"raw": name}))
 
         # OVERRIDES + SUPER_CALL: the modded-class override stack in load order.
         # Group method_defs by (owner, name) in one pass — no per-pair rescan

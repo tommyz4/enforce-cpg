@@ -86,21 +86,20 @@ def _calls_super(body, method_name: str) -> bool:
     return False
 
 
-def _calls(body) -> list[str]:
-    """De-duplicated names of methods/functions invoked in ``body``.
+def _calls(body) -> list[dict]:
+    """De-duplicated calls invoked in ``body``, each with its receiver so the
+    resolve pass can narrow ``CALLS`` edges by the receiver's static type
+    instead of linking every same-named method across unrelated classes.
 
-    Walks ``invokation`` nodes and reads the called name straight off the
-    ``invoked`` field — for both member calls (``a.Speak()``, where
-    ``invoked`` is the ``Speak`` identifier and ``instance`` is ``a``) and
-    bare global calls (``Foo()``, where ``invoked`` is ``Foo`` with no
-    ``instance``); verified against live parse trees, see grammar-notes.
-    Does not descend into nested method/class decls (out of scope for
-    "this method's own body").
+    Each entry is ``{"name", "recv", "var"}`` where ``recv`` is one of
+    ``"this"``, ``"super"``, ``"var"`` (an identifier receiver whose name is in
+    ``var``), or ``""`` (a bare/global call ``Foo()`` or a complex receiver we
+    don't statically type). Nested method/class decls are out of scope.
     """
     if body is None:
         return []
-    out: list[str] = []
-    seen: set[str] = set()
+    out: list[dict] = []
+    seen: set[tuple] = set()
     stack = [body]
     while stack:
         n = stack.pop()
@@ -110,10 +109,37 @@ def _calls(body) -> list[str]:
             invoked = _field(n, "f_invoked")
             if invoked is not None:
                 name = invoked.text.decode("utf-8", "replace")
-                if name and name not in seen:
-                    seen.add(name)
-                    out.append(name)
+                inst = _field(n, "f_instance")
+                if inst is None:
+                    recv, var = "", ""
+                elif inst.type == NT["super_expr"]:
+                    recv, var = "super", ""
+                elif inst.type == NT["this_expr"]:
+                    recv, var = "this", ""
+                elif inst.type == NT["identifier"]:
+                    recv, var = "var", inst.text.decode("utf-8", "replace")
+                else:
+                    recv, var = "", ""
+                key = (name, recv, var)
+                if name and key not in seen:
+                    seen.add(key)
+                    out.append({"name": name, "recv": recv, "var": var})
         stack.extend(n.children)
+    return out
+
+
+def _param_types(decl, src: bytes) -> dict:
+    """``{param_name: declared_type}`` for a method's formal parameters, used to
+    statically type identifier receivers in the resolve pass."""
+    params = _named_children(decl, NT["params"])
+    if not params:
+        return {}
+    out: dict = {}
+    for child in params[0].children:
+        t = _field(child, "f_type")
+        nm = _field(child, "f_name")
+        if t is not None and nm is not None:
+            out[_text(nm, src)] = _text(t, src)
     return out
 
 
@@ -129,6 +155,7 @@ def _method_def(decl, src: bytes, owner: str, entry) -> Node | None:
         body = _field(decl, "f_body")
         calls_super = _calls_super(body, name)
         calls = _calls(body)
+        param_types = _param_types(decl, src)
         return Node(
             id=None,
             kind="method_def",
@@ -143,6 +170,7 @@ def _method_def(decl, src: bytes, owner: str, entry) -> Node | None:
                 "modifiers": modifiers,
                 "calls_super": calls_super,
                 "calls": calls,
+                "param_types": param_types,
                 "layer": entry.layer,
             },
         )
