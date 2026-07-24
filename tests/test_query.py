@@ -120,3 +120,20 @@ def test_find_references_to_speak(tmp_path):
         assert any(r["from"] == "Animal" for r in declares_rows)
     finally:
         caller.unlink()
+
+
+def test_inheritance_and_impact(tmp_path):
+    dog = FIX / "vanilla" / "3_Game" / "Dog.c"
+    dog.write_text("class Dog : Animal { override void Speak() { super.Speak(); } }")
+    try:
+        cfg = _cfg(tmp_path)
+        build_index(cfg, full=True)
+        st = Store(cfg.db_path)
+        inh = query.get_inheritance(st, "Dog")
+        assert "Animal" in inh["ancestors"]
+        ov = query.get_inheritance(st, "Animal", method="Speak")
+        assert any(o["class"] == "Dog" for o in ov["overrides"])
+        imp = query.impact_of_change(st, "Animal", "Speak")
+        assert "callers" in imp and "type_refs" in imp
+    finally:
+        dog.unlink()

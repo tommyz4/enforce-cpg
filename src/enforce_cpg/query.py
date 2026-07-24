@@ -71,3 +71,69 @@ def find_callers(store, cls, method, depth=1) -> list[dict]:
         if not frontier:
             break
     return out
+
+
+def _ancestors(store, cls) -> list[str]:
+    """Transitive base classes of ``cls``, nearest first, via ``extends``."""
+    frags = {n.name: n for n in store.nodes(kind="class_fragment")}
+    out, cur = [], cls
+    seen = set()
+    while cur in frags and cur not in seen:
+        seen.add(cur)
+        base = frags[cur].attrs.get("extends") or ""
+        if not base:
+            break
+        out.append(base)
+        cur = base
+    return out
+
+
+def _descendants(store, cls) -> list[str]:
+    """Transitive subclasses of ``cls`` via ``extends``, cycle-safe."""
+    children: dict[str, set[str]] = {}
+    for f in store.nodes(kind="class_fragment"):
+        base = f.attrs.get("extends") or ""
+        if base:
+            children.setdefault(base, set()).add(f.name)
+    out, stack = [], [cls]
+    while stack:
+        cur = stack.pop()
+        for ch in sorted(children.get(cur, [])):
+            if ch not in out:
+                out.append(ch)
+                stack.append(ch)
+    return out
+
+
+def get_inheritance(store, cls, method=None) -> dict:
+    """Ancestors/descendants of ``cls`` via ``EXTENDS``. If ``method`` is
+    given, also every ``method_def`` named ``method`` on ``cls`` or any
+    descendant (i.e. overrides), each ``{class, source, file, line}``.
+    """
+    result = {"ancestors": _ancestors(store, cls),
+              "descendants": _descendants(store, cls)}
+    if method is not None:
+        scope = {cls, *result["descendants"]}
+        result["overrides"] = [
+            {"class": m.owner, "source": m.source_name,
+             "file": m.file, "line": m.span.start_line}
+            for m in store.nodes(kind="method_def")
+            if m.name == method and m.owner in scope]
+    return result
+
+
+def impact_of_change(store, cls, member) -> dict:
+    """Blast radius of changing ``cls::member``: transitive callers plus
+    every ``REFERENCES_TYPE`` edge pointing at ``cls``.
+    """
+    by_id = {n.id: n for n in store.nodes()}
+    callers = find_callers(store, cls, member, depth=999)
+    type_refs = []
+    for e in store.edges(kind="REFERENCES_TYPE"):
+        dst = by_id.get(e.dst_id)
+        if dst and dst.name == cls:
+            src = by_id.get(e.src_id)
+            if src:
+                type_refs.append({"file": src.file, "line": src.span.start_line,
+                                  "from": f"{src.owner}::{src.name}".strip(":")})
+    return {"callers": callers, "type_refs": type_refs}
