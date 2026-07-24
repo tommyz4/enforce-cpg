@@ -1,4 +1,4 @@
-"""enforce-cpg command-line interface: index / find-symbol / overview / audit / mod-surface."""
+"""enforce-cpg CLI: index / find-symbol / overview / audit / mod-surface / doctor / ingest."""
 
 import argparse
 import json
@@ -44,6 +44,13 @@ def main(argv=None) -> int:
     pd.add_argument("--config", default="enforce-cpg.toml")
     pd.add_argument("--json", action="store_true", help="Emit the raw report as JSON.")
 
+    pin = sub.add_parser("ingest")
+    pin.add_argument("input", help="A .pbo file or an already-extracted source directory.")
+    pin.add_argument("--name", required=True)
+    pin.add_argument("--kind", choices=["core", "mod"], required=True)
+    pin.add_argument("--after", help="Insert after this existing source (load order).")
+    pin.add_argument("--config", default="enforce-cpg.toml")
+
     args = p.parse_args(argv)
     if args.version:
         print(f"enforce-cpg {__version__}\n{ATTRIBUTION}")
@@ -63,6 +70,11 @@ def main(argv=None) -> int:
         cfg = load_config(Path(args.config))
         report = doctor.run(cfg)
         print(json.dumps(report, indent=2) if args.json else doctor.format_report(report))
+        return 0
+    if args.cmd == "ingest":
+        from . import ingest as ingest_mod
+        res = ingest_mod.ingest(args.config, args.input, args.name, args.kind, args.after)
+        print(json.dumps(res, indent=2))
         return 0
     if args.cmd in ("find-symbol", "overview", "audit", "mod-surface"):
         cfg = load_config(Path(args.config))
