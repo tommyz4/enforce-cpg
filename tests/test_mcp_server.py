@@ -91,7 +91,7 @@ def test_build_server_lists_all_tools(tmp_path):
     assert names == sorted([
         "reindex", "find_symbol", "find_references", "find_callers",
         "resolve_method", "get_inheritance", "impact_of_change", "get_overview",
-        "audit_overrides", "mod_surface",
+        "audit_overrides", "mod_surface", "doctor",
     ])
     # Attribution exposed over the protocol via instructions.
     from enforce_cpg import ATTRIBUTION

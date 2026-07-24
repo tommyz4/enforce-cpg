@@ -40,6 +40,10 @@ def main(argv=None) -> int:
     pm.add_argument("--source", required=True)
     pm.add_argument("--config", default="enforce-cpg.toml")
 
+    pd = sub.add_parser("doctor")
+    pd.add_argument("--config", default="enforce-cpg.toml")
+    pd.add_argument("--json", action="store_true", help="Emit the raw report as JSON.")
+
     args = p.parse_args(argv)
     if args.version:
         print(f"enforce-cpg {__version__}\n{ATTRIBUTION}")
@@ -53,6 +57,12 @@ def main(argv=None) -> int:
         cfg = load_config(Path(args.config))
         print(ATTRIBUTION)
         print(json.dumps(build_index(cfg, full=args.full)))
+        return 0
+    if args.cmd == "doctor":
+        from . import doctor
+        cfg = load_config(Path(args.config))
+        report = doctor.run(cfg)
+        print(json.dumps(report, indent=2) if args.json else doctor.format_report(report))
         return 0
     if args.cmd in ("find-symbol", "overview", "audit", "mod-surface"):
         cfg = load_config(Path(args.config))

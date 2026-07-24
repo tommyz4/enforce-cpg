@@ -1,4 +1,4 @@
-"""stdio MCP server exposing the 10 enforce-cpg tools.
+"""stdio MCP server exposing the 11 enforce-cpg tools.
 
 The transport layer is a thin shell. All tool behavior lives in ``Dispatcher``,
 which is transport-free, returns JSON strings, and never raises: a missing
@@ -53,6 +53,9 @@ class Dispatcher:
                 return json.dumps(query.audit_overrides(self.store))
             if tool == "mod_surface":
                 return json.dumps(query.mod_surface(self.store, args["source"]))
+            if tool == "doctor":
+                from . import doctor
+                return json.dumps(doctor.run(self.cfg))
             return json.dumps({"results": [], "note": f"unknown tool {tool}"})
         except KeyError as e:
             return json.dumps({"results": [], "note": f"missing arg {e}"})
@@ -61,7 +64,7 @@ class Dispatcher:
 
 
 # Tool name -> (description, JSON input schema). Single auditable source of the
-# 10-tool surface; both list_tools and the docs derive from it.
+# 11-tool surface; both list_tools and the docs derive from it.
 _TOOL_SPECS: dict[str, tuple[str, dict]] = {
     "reindex": (
         "Rebuild the code property graph index. full=true forces a from-scratch rebuild; otherwise only changed files are re-indexed.",
@@ -163,11 +166,15 @@ _TOOL_SPECS: dict[str, tuple[str, dict]] = {
             "required": ["source"],
         },
     ),
+    "doctor": (
+        "Setup + index-health report: which sources resolved, per-source parse coverage, whether a vanilla (core) source is present, diagnostics, and unresolved-reference hotspots (what to ingest next).",
+        {"type": "object", "properties": {}},
+    ),
 }
 
 
 def build_server(cfg_path: Path):
-    """Build (but do not serve) a configured MCP ``Server`` exposing the 10 tools.
+    """Build (but do not serve) a configured MCP ``Server`` exposing the 11 tools.
 
     Kept separate from ``_run_stdio`` so the wiring can be exercised
     transport-free in tests.
