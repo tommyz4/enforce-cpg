@@ -96,7 +96,7 @@ exception, so a single bad query never takes down the server.
 ## Register with Claude Code
 
 ```bash
-claude mcp add enforce-cpg -- uvx enforce-cpg-mcp
+claude mcp add enforce-cpg -- uvx --from enforce-cpg enforce-cpg-mcp
 ```
 
 The server reads its config from the `ENFORCE_CPG_CONFIG` environment
