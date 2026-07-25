@@ -33,3 +33,17 @@ def test_excludes_default_and_config_dirs(tmp_path):
     assert "Player.c" in names
     assert "_speedups.c" not in names  # default exclude (.venv)
     assert "x.c" not in names          # config exclude
+
+
+def test_directory_named_dot_c_is_skipped(tmp_path):
+    # some mods ship a folder literally named "Settings.c" holding real scripts;
+    # rglob("*.c") matches the directory too, which must not become a FileEntry.
+    d = tmp_path / "Scripts" / "3_Game" / "Settings.c"
+    d.mkdir(parents=True)
+    (d / "Inner.c").write_text("class Inner {}")
+    src = Source("Mod", "mod", tmp_path, 0)
+    entries = discover([src])
+    paths = {e.path.name for e in entries}
+    assert "Inner.c" in paths          # real file inside the .c-named dir is found
+    assert all(e.path.is_file() for e in entries)  # no directory entries
+    assert "Settings.c" not in {e.path.name for e in entries if e.path.is_dir()}
