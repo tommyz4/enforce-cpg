@@ -1,19 +1,30 @@
 [project]
 name = "enforce-cpg"
-version = "0.1.0"
+version = "0.2.0"
 description = "Code Property Graph MCP server for DayZ Enforce Script"
+readme = "README.md"
 requires-python = ">=3.12"
 authors = [{ name = "tommyz4" }]
 license = "AAL"
+keywords = ["dayz", "enforce", "enfusion", "mcp", "code-property-graph", "tree-sitter"]
 classifiers = [
     "License :: OSI Approved :: Attribution Assurance License",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Intended Audience :: Developers",
+    "Topic :: Software Development :: Code Generators",
+    "Topic :: Software Development :: Quality Assurance",
 ]
 dependencies = [
     "tree-sitter>=0.25",
     "mcp>=1.2",
-    "tree-sitter-enforce",
+    "tree-sitter-enforce>=0.4",
 ]
+
+[project.urls]
+Homepage = "https://github.com/tommyz4/enforce-cpg"
+Repository = "https://github.com/tommyz4/enforce-cpg"
+Issues = "https://github.com/tommyz4/enforce-cpg/issues"
 
 [project.scripts]
 enforce-cpg = "enforce_cpg.cli:main"

@@ -18,8 +18,11 @@ without ever crashing on a bad file or an unresolved reference.
 ## Install
 
 ```bash
-uvx --from git+https://github.com/tommyz4/enforce-cpg enforce-cpg --version
+pip install enforce-cpg        # or: uvx enforce-cpg --version
 ```
+
+No compiler needed — the Enforce grammar ships as prebuilt wheels
+([`tree-sitter-enforce`](https://pypi.org/project/tree-sitter-enforce/)).
 
 Or, from a local checkout:
 
@@ -93,13 +96,12 @@ exception, so a single bad query never takes down the server.
 ## Register with Claude Code
 
 ```bash
-claude mcp add enforce-cpg -- uvx --from . enforce-cpg-mcp
+claude mcp add enforce-cpg -- uvx enforce-cpg-mcp
 ```
 
-Run that from the project root (or adjust `--from .` to the path of your
-`enforce-cpg` checkout). The server reads its config from the
-`ENFORCE_CPG_CONFIG` environment variable (defaults to
-`enforce-cpg.toml` in the working directory).
+The server reads its config from the `ENFORCE_CPG_CONFIG` environment
+variable (defaults to `enforce-cpg.toml` in the working directory), so
+set that to your project's config path when registering.
 
 ## License
 
