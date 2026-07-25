@@ -41,8 +41,6 @@ packages = ["src/enforce_cpg"]
 "LICENSE" = "enforce_cpg/LICENSE"
 "NOTICE" = "enforce_cpg/NOTICE"
 
-[tool.uv.sources]
-tree-sitter-enforce = { git = "https://github.com/simonvic/tree-sitter-enforce" }
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.6"]

@@ -206,7 +206,7 @@ wheels = [
 
 [[package]]
 name = "enforce-cpg"
-version = "0.1.0"
+version = "0.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "mcp" },
@@ -224,7 +224,7 @@ dev = [
 requires-dist = [
     { name = "mcp", specifier = ">=1.2" },
     { name = "tree-sitter", specifier = ">=0.25" },
-    { name = "tree-sitter-enforce", git = "https://github.com/simonvic/tree-sitter-enforce" },
+    { name = "tree-sitter-enforce", specifier = ">=0.4" },
 ]
 
 [package.metadata.requires-dev]
@@ -752,7 +752,15 @@ wheels = [
 [[package]]
 name = "tree-sitter-enforce"
 version = "0.4.0"
-source = { git = "https://github.com/simonvic/tree-sitter-enforce#d222ea5d2f047e67a16234237cfc1c8489aac2fb" }
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/24/3e/75048a72d9cb04affe6de80ea62b11dab28e8ce61fda645fd05f249806de/tree_sitter_enforce-0.4.0.tar.gz", hash = "sha256:ac400b64fcda86c5cb4c4051b6dcf43c70b114edd9ac8ff632dac531942afeec", size = 75263, upload-time = "2026-07-25T01:33:27.952Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/c8/21/1af7e772bfbb77e15a9b7e7ebe7d76cf8eb5d1dac4b3c3fea95c57952069/tree_sitter_enforce-0.4.0-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:4d46b8afd96bd237a381598bd0d0f0b2be4425e4f39b36c1f65a03404dda855b", size = 39178, upload-time = "2026-07-25T01:33:22.891Z" },
+    { url = "https://files.pythonhosted.org/packages/99/5c/90958099d2ea6e34624088089ded4b13275863d1485e31a05a8e670825e5/tree_sitter_enforce-0.4.0-cp310-abi3-manylinux_2_5_i686.manylinux1_i686.manylinux_2_17_i686.manylinux2014_i686.whl", hash = "sha256:b4beaedb736945a52ebd627f33dc00f43ec401604c3d8c0fca4558ae3273fa42", size = 56468, upload-time = "2026-07-25T01:33:24.146Z" },
+    { url = "https://files.pythonhosted.org/packages/46/c4/b708d41187fc13534bbc8ace9324fe53eb8add1267b216360c8d3748a1b6/tree_sitter_enforce-0.4.0-cp310-abi3-manylinux_2_5_x86_64.manylinux1_x86_64.manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:2badfcbf10eb62a6a7561b60c40f6572b07308cd54f121fb29f049c254fb0dbd", size = 54955, upload-time = "2026-07-25T01:33:25.128Z" },
+    { url = "https://files.pythonhosted.org/packages/65/f0/c179704f363990c7b04f432e3270c5bb5c249393638d697080307b2c73dc/tree_sitter_enforce-0.4.0-cp310-abi3-win32.whl", hash = "sha256:5eb272d863ff0d92c87680828757a14452cc26f8c6184c321941eeae5a9fe430", size = 39549, upload-time = "2026-07-25T01:33:26.046Z" },
+    { url = "https://files.pythonhosted.org/packages/09/c7/9ed33b9dc3a2a503af073f6ffe9cd3d941f754da4ac8a4e19d95a6798314/tree_sitter_enforce-0.4.0-cp310-abi3-win_amd64.whl", hash = "sha256:208b2133b101546929bb8b720444ff333ffaae21b2321f6bf57f4c0376da737c", size = 39781, upload-time = "2026-07-25T01:33:26.882Z" },
+]
 
 [[package]]
 name = "typing-extensions"
