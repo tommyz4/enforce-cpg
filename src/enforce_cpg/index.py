@@ -29,7 +29,11 @@ def build_index(cfg: Config, *, full: bool = True) -> dict:
     # all defer inside the transaction and flush once at the end.
     with st.transaction():
         for e in entries:
-            src = e.path.read_bytes()
+            try:
+                src = e.path.read_bytes()
+            except OSError as ex:  # unreadable path must not crash the index
+                st.add_diagnostic(str(e.path), "read_error", str(ex))
+                continue
             if not full:
                 sha1 = hashlib.sha1(src).hexdigest()
                 if st.file_sha1(str(e.path)) == sha1:

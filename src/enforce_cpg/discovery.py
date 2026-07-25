@@ -38,6 +38,8 @@ def discover(sources: list[Source], exclude: list[str] = ()) -> list[FileEntry]:
     entries: list[FileEntry] = []
     for src in sources:
         for c in sorted(src.path.rglob("*.c")):
+            if not c.is_file():
+                continue  # a directory named "*.c" (some mods have these) is not a source file
             dir_parts = c.relative_to(src.path).parts[:-1]
             if any(fnmatch.fnmatch(part, pat) for part in dir_parts for pat in patterns):
                 continue
