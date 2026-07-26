@@ -116,7 +116,7 @@ array (both need 2 bytes to encode), not just single-byte counts.
 from __future__ import annotations
 
 import struct
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from .cfgast import ConfigClass, ConfigProperty
 
@@ -162,6 +162,17 @@ def is_rapified(data: bytes) -> bool:
 @dataclass
 class _Reader:
     data: bytes
+    # Absolute body offsets currently being read, ancestor-to-here on the
+    # current recursion path (not "ever visited" -- two legitimate class
+    # entries pointing at the same offset isn't itself a cycle, only a
+    # class body that (directly or transitively) references its own
+    # still-open offset is). A malformed or adversarial file (this reader
+    # parses untrusted Workshop PBOs) can point a class's body offset back
+    # at an ancestor's offset, which without this guard recurses forever
+    # and blows the interpreter's call stack with a raw RecursionError --
+    # `parse_bin`'s docstring promises `DerapError` on a corrupt stream,
+    # never an uncaught interpreter exception.
+    _open_offsets: set[int] = field(default_factory=set)
 
     def u8(self, pos: int) -> tuple[int, int]:
         if pos >= len(self.data):
@@ -228,13 +239,23 @@ class _Reader:
     # -- class body parsing --------------------------------------------------
 
     def read_class_body(self, offset: int, name: str) -> ConfigClass:
-        pos = offset
-        parent, pos = self.cstring(pos)
-        cls = ConfigClass(name=name, parent=parent or None, line=0)
-        count, pos = self.compressed_int(pos)
-        for _ in range(count):
-            pos = self._read_entry(cls, pos)
-        return cls
+        if offset in self._open_offsets:
+            raise DerapError(
+                f"cyclic class body: offset {offset} (class {name!r}) references an "
+                "ancestor class's own still-open body offset -- corrupt or "
+                "adversarial stream, not a real rapified file"
+            )
+        self._open_offsets.add(offset)
+        try:
+            pos = offset
+            parent, pos = self.cstring(pos)
+            cls = ConfigClass(name=name, parent=parent or None, line=0)
+            count, pos = self.compressed_int(pos)
+            for _ in range(count):
+                pos = self._read_entry(cls, pos)
+            return cls
+        finally:
+            self._open_offsets.discard(offset)
 
     def _read_entry(self, cls: ConfigClass, pos: int) -> int:
         kind, pos = self.u8(pos)
