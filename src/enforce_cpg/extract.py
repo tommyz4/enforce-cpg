@@ -21,17 +21,27 @@ applied by the ``index`` orchestrator (Task 8). Extraction stays config-free.
 :func:`~enforce_cpg.cfgparse.parse_text`, :func:`~enforce_cpg.derap.parse_bin`,
 or this module's own :func:`parse_config_entry`) into ``cfg_class`` /
 ``cfg_property`` declaration nodes. Unlike ``extract_file``, it also returns
-edges directly: a config class's ``declares`` containment (its nested
-classes and properties) and, when the parent happens to be declared in this
-very same document, its ``inherits`` target are both fully knowable from a
-single parsed document — no cross-file resolution needed for those two
-relationships specifically. A parent that is *not* declared in this
-document (the common case: a mod overrides a vanilla class whose real
-definition lives in a different source entirely) is left unresolved —
-``dst_id=None`` with ``attrs={"raw": parent_name}`` — mirroring
+edges directly, using the exact same UPPERCASE kind strings ``resolve.py``
+already uses for Enforce Script (``DECLARES``, and — for config specifically
+— ``INHERITS``; there is one ``nodes``/``edges`` table for the whole graph,
+so a config-only lowercase spelling would silently create a second edge
+kind meaning the same thing with no discriminator).
+
+A config class's ``DECLARES`` containment (its nested classes and
+properties) is fully knowable from a single parsed document — no
+cross-file resolution needed. Its ``INHERITS`` target is a different
+story: config's parent-class lookup follows the *lexical enclosing-scope
+chain* (innermost scope outward, then other documents in load order), which
+this pass deliberately does **not** attempt to replicate from a single
+document — an earlier version tried a flat same-document name match and it
+produced confidently-wrong cross-namespace edges on real vanilla content
+(e.g. resolving a `CfgWeapons` class's parent to an unrelated same-named
+class under `CfgVehicles`). Every ``INHERITS`` edge is therefore always
+``dst_id=None`` with ``attrs={"raw": parent_name}``, mirroring
 ``resolve.py``'s ``EXTENDS`` convention for Enforce Script exactly. Folding
-that across sources in load order is Task 5's job; this pass never guesses
-across files.
+that across sources in load order — the only place this can be done
+correctly — is entirely Task 5's job; this pass never guesses, not even
+within one file.
 
 **Edge id convention.** At the point ``extract_config`` runs, nothing has
 been inserted into the store yet, so no node has a real database id
@@ -457,15 +467,26 @@ def extract_config(entry, ast: list) -> tuple[list[Node], list[Edge]]:
     :class:`~enforce_cpg.cfgast.ConfigClass` list, as returned by
     :func:`parse_config_entry` / ``cfgparse.parse_text`` /
     ``derap.parse_bin``) into ``cfg_class`` / ``cfg_property`` nodes plus
-    ``declares`` / ``inherits`` edges. See the module docstring for the
+    ``DECLARES`` / ``INHERITS`` edges. See the module docstring for the
     qualified-name scheme and the local-index edge convention — edge
     ``src_id``/``dst_id`` are positions in the returned ``nodes`` list, not
     database ids.
+
+    Every ``INHERITS`` edge is unresolved on purpose (``dst_id=None``,
+    ``attrs={"raw": parent_name}``): config's class-name lookup follows the
+    *lexical enclosing-scope chain* (innermost scope outward, then other
+    documents in load order), which a single parsed document can't decide
+    correctly on its own — a flat same-document name match previously used
+    here produced confidently-wrong cross-namespace edges on real vanilla
+    content (e.g. resolving ``CfgWeapons.Gun : Base`` to an unrelated
+    ``CfgVehicles.Base``, see ``test_extract_config_inherits_never_resolves_
+    across_unrelated_namespaces``). Task 5's cross-source fold is the sole
+    authority for ``parent`` lookups, exactly mirroring how ``resolve.py``
+    resolves Enforce Script's ``EXTENDS`` edges only after every node from
+    every source is loaded.
     """
     nodes: list[Node] = []
     edges: list[Edge] = []
-    by_name: dict[str, int] = {}
-    pending_inherits: list[tuple[int, str]] = []
     file_str = _config_file_str(entry)
 
     def visit(cls, owner_qual: str, owner_id: int | None) -> None:
@@ -491,15 +512,10 @@ def extract_config(entry, ast: list) -> tuple[list[Node], list[Edge]]:
         )
         local_id = len(nodes)
         nodes.append(node)
-        # First occurrence of a name wins for local inherits resolution
-        # (heuristic — see module docstring; Task 5's cross-source fold is
-        # the real authority and isn't limited to one document).
-        if cls.name and cls.name not in by_name:
-            by_name[cls.name] = local_id
         if owner_id is not None:
-            edges.append(Edge(owner_id, local_id, "declares", {}))
+            edges.append(Edge(owner_id, local_id, "DECLARES", {}))
         if cls.parent:
-            pending_inherits.append((local_id, cls.parent))
+            edges.append(Edge(local_id, None, "INHERITS", {"raw": cls.parent}))
 
         for prop in cls.properties:
             pnode = Node(
@@ -523,22 +539,12 @@ def extract_config(entry, ast: list) -> tuple[list[Node], list[Edge]]:
             )
             p_id = len(nodes)
             nodes.append(pnode)
-            edges.append(Edge(local_id, p_id, "declares", {}))
+            edges.append(Edge(local_id, p_id, "DECLARES", {}))
 
         for child in cls.classes:
             visit(child, qual, local_id)
 
     for top in ast:
         visit(top, "", None)
-
-    # Second pass: by_name is only complete once every class in the document
-    # has been visited, so a parent declared *after* its child (unusual but
-    # legal) still resolves.
-    for local_id, parent_name in pending_inherits:
-        target = by_name.get(parent_name)
-        if target is not None and target != local_id:
-            edges.append(Edge(local_id, target, "inherits", {}))
-        else:
-            edges.append(Edge(local_id, None, "inherits", {"raw": parent_name}))
 
     return nodes, edges

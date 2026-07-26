@@ -53,8 +53,9 @@ def test_discovers_loose_config_cpp(tmp_path):
     (tmp_path / "config.cpp").write_text("class A { v = 1; };")
     (tmp_path / "x.c").write_text("class X {}")
     src = Source("Mod", "mod", tmp_path, 0)
-    cfgs = discover_configs([src])
+    cfgs, diagnostics = discover_configs([src])
     assert [c.inner_name or c.path.name for c in cfgs] == ["config.cpp"]
+    assert diagnostics == []
     # script discovery must be unaffected
     assert [e.path.name for e in discover([src])] == ["x.c"]
 
@@ -62,16 +63,17 @@ def test_discovers_loose_config_cpp(tmp_path):
 def test_discovers_config_inside_pbo(tmp_path, make_pbo):
     (tmp_path / "mod.pbo").write_bytes(make_pbo([(b"cfg\\config.cpp", b"class A { v = 1; };")]))
     src = Source("Mod", "mod", tmp_path, 0)
-    cfgs = discover_configs([src])
+    cfgs, diagnostics = discover_configs([src])
     assert len(cfgs) == 1
     assert cfgs[0].inner_name.endswith("config.cpp")
     assert cfgs[0].pbo_path.name == "mod.pbo"
+    assert diagnostics == []
 
 
 def test_discovers_loose_config_bin_and_reports_kind(tmp_path):
     (tmp_path / "config.bin").write_bytes(b"\x00raP\x00\x00\x00\x00\x08\x00\x00\x00\x00\x00\x00\x00")
     src = Source("Mod", "mod", tmp_path, 0)
-    cfgs = discover_configs([src])
+    cfgs, _diagnostics = discover_configs([src])
     assert len(cfgs) == 1
     assert cfgs[0].kind == "bin"
     assert cfgs[0].pbo_path is None
@@ -87,7 +89,7 @@ def test_discover_configs_excludes_default_and_config_dirs(tmp_path):
     vendor.mkdir()
     (vendor / "config.cpp").write_text("class C {};")
     src = Source("Mod", "mod", tmp_path, 0)
-    cfgs = discover_configs([src], exclude=["thirdparty"])
+    cfgs, _diagnostics = discover_configs([src], exclude=["thirdparty"])
     files = {str(c.path) for c in cfgs}
     assert str(tmp_path / "config.cpp") in files
     assert str(venv / "config.cpp") not in files
@@ -101,8 +103,9 @@ def test_discover_configs_tolerates_corrupt_pbo_among_good_ones(tmp_path, make_p
     (tmp_path / "bad.pbo").write_bytes(b"not a real pbo header at all, way too short")
     (tmp_path / "good2.pbo").write_bytes(good2)
     src = Source("Mod", "mod", tmp_path, 0)
-    diagnostics: list[dict] = []
-    cfgs = discover_configs([src], diagnostics=diagnostics)
+    # diagnostics is always populated -- never an opt-in a caller can forget
+    # to pass and silently lose the failure through.
+    cfgs, diagnostics = discover_configs([src])
     pbo_names = sorted(c.pbo_path.name for c in cfgs)
     assert pbo_names == ["good1.pbo", "good2.pbo"]
     assert len(diagnostics) == 1

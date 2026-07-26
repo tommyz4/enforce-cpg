@@ -30,14 +30,17 @@ convention, but nothing here assumes it.
 Discovery reads untrusted Workshop content, so a single malformed
 ``*.pbo`` (one whose entry-table header ``pbo.iter_pbo`` cannot even parse)
 must never abort the whole scan: :func:`discover_configs` catches
-:class:`~enforce_cpg.pbo.PboError` per PBO file, optionally records it into
-a caller-supplied ``diagnostics`` list as a ``{"file", "kind", "detail"}``
-dict (the same shape ``Store.add_diagnostic`` takes positionally, so a
-future indexing pass can forward these straight into the diagnostics table
-for Task 6's ``doctor``), and keeps scanning the remaining PBOs and
-sources. (A config's own malformed *content* -- a ``CfgParseError`` /
-``DerapError`` -- can only be discovered by actually parsing it, which
-happens later in ``enforce_cpg.extract``, not here; see that module's
+:class:`~enforce_cpg.pbo.PboError` per PBO file and returns it as part of
+its result (``discover_configs`` returns ``(entries, diagnostics)`` --
+diagnostics are always accumulated and always returned, never an opt-in
+parameter a caller can forget to pass and silently lose failures through),
+one ``{"file", "kind", "detail"}`` dict per bad archive (the same shape
+``Store.add_diagnostic`` takes positionally, so a future indexing pass can
+forward these straight into the diagnostics table for Task 6's ``doctor``),
+and keeps scanning the remaining PBOs and sources. (A config's own
+malformed *content* -- a ``CfgParseError`` / ``DerapError`` -- can only be
+discovered by actually parsing it, which happens later in
+``enforce_cpg.extract``, not here; see that module's
 docstring for the equivalent per-file tolerance contract at that stage.)
 """
 
@@ -121,20 +124,23 @@ def _config_basename_kind(name: str) -> str | None:
 def discover_configs(
     sources: list[Source],
     exclude: list[str] = (),
-    diagnostics: list[dict] | None = None,
-) -> list[ConfigEntry]:
+) -> tuple[list[ConfigEntry], list[dict]]:
     """Find every loose ``config.cpp`` / ``config.bin`` under each source
     root, plus every entry named one of those (by basename) inside any
     ``*.pbo`` under the root. See the module docstring for field
     conventions and the malformed-PBO tolerance contract.
 
-    ``diagnostics``, if given, collects one ``{"file", "kind", "detail"}``
-    dict per ``*.pbo`` that could not even be opened/listed (a corrupt or
-    truncated entry table). Discovery never raises for that -- it skips the
-    bad archive and keeps scanning the rest.
+    Returns ``(entries, diagnostics)``. ``diagnostics`` is always populated
+    (never an opt-in side channel a caller can forget to pass, which would
+    silently drop failures -- exactly the failure mode this project exists
+    to remove): one ``{"file", "kind", "detail"}`` dict per ``*.pbo`` that
+    could not even be opened/listed (a corrupt or truncated entry table).
+    Discovery never raises for that -- it skips the bad archive, records
+    why, and keeps scanning the rest.
     """
     patterns = _DEFAULT_EXCLUDE_DIRS + tuple(exclude)
     entries: list[ConfigEntry] = []
+    diagnostics: list[dict] = []
     for src in sources:
         for c in sorted(src.path.rglob("*")):
             if not c.is_file():
@@ -160,9 +166,6 @@ def discover_configs(
                     format_kind = _config_basename_kind(inner_name)
                     entries.append(ConfigEntry(p, src.name, p, inner_name, format_kind))
             except pbo.PboError as ex:
-                if diagnostics is not None:
-                    diagnostics.append(
-                        {"file": str(p), "kind": "pbo_error", "detail": str(ex)}
-                    )
+                diagnostics.append({"file": str(p), "kind": "pbo_error", "detail": str(ex)})
                 continue
-    return entries
+    return entries, diagnostics

@@ -104,22 +104,50 @@ def test_extract_config_properties_preserve_op_and_value():
     assert props[("A", "attachments")].attrs["owner_class"] == "A"
 
 
-def test_extract_config_declares_and_locally_resolved_inherits_edges():
-    # Base is only forward-declared (extern) in this same document -- Car's
-    # "inherits" edge must still resolve to it by local index.
+def test_extract_config_inherits_edge_always_raw_even_when_parent_in_same_document():
+    """Config's parent lookup follows the lexical enclosing-scope chain, not
+    a flat same-document name match -- a same-document match previously
+    used here was wrong in a way that mattered (see the next test). So even
+    when the parent IS declared in this exact document, extract_config must
+    still leave the edge unresolved (dst_id=None, raw name in attrs) and
+    let Task 5's cross-source fold be the sole authority."""
     ast = cfgparse.parse_text("class Base; class Car : Base { scope = 2; };")
     nodes, edges = extract_config(_FakeConfigEntry(), ast)
     by_name = {n.name: i for i, n in enumerate(nodes) if n.kind == "cfg_class"}
 
-    inherits = [e for e in edges if e.kind == "inherits"]
+    inherits = [e for e in edges if e.kind == "INHERITS"]
     assert len(inherits) == 1
     assert inherits[0].src_id == by_name["Car"]
-    assert inherits[0].dst_id == by_name["Base"]
-    assert inherits[0].attrs == {}
+    assert inherits[0].dst_id is None
+    assert inherits[0].attrs == {"raw": "Base"}
 
     prop_id = next(i for i, n in enumerate(nodes) if n.kind == "cfg_property" and n.name == "scope")
-    declares = [e for e in edges if e.kind == "declares"]
+    declares = [e for e in edges if e.kind == "DECLARES"]
     assert (by_name["Car"], prop_id) in {(e.src_id, e.dst_id) for e in declares}
+
+
+def test_extract_config_inherits_never_resolves_across_unrelated_namespaces():
+    """Regression for the scope-blind heuristic bug: a flat same-document
+    {simple_name: id} map (first-occurrence-wins) resolved
+    CfgWeapons.Gun's parent "Base" to the unrelated CfgVehicles.Base just
+    because it appeared first in the document -- on real vanilla content
+    this produced 152 confidently-wrong edges. There must be no locally
+    resolved edge at all: every INHERITS edge is raw, regardless of how
+    many same-named classes exist elsewhere in the document."""
+    ast = cfgparse.parse_text(
+        "class CfgVehicles { class Base { a = 1; }; };"
+        "class CfgWeapons { class Gun : Base { b = 2; }; };"
+    )
+    nodes, edges = extract_config(_FakeConfigEntry(), ast)
+    by_name = {n.name: i for i, n in enumerate(nodes) if n.kind == "cfg_class"}
+    gun_id = by_name["CfgWeapons.Gun"]
+    vehicles_base_id = by_name["CfgVehicles.Base"]
+
+    inherits = [e for e in edges if e.kind == "INHERITS" and e.src_id == gun_id]
+    assert len(inherits) == 1
+    assert inherits[0].dst_id is None  # never CfgVehicles.Base's id
+    assert inherits[0].dst_id != vehicles_base_id
+    assert inherits[0].attrs == {"raw": "Base"}
 
 
 def test_extract_config_unresolved_parent_gets_raw_edge():
@@ -127,7 +155,7 @@ def test_extract_config_unresolved_parent_gets_raw_edge():
     # case: a mod overrides a class whose real parent lives in vanilla).
     ast = cfgparse.parse_text("class Car : SomeVanillaBase { scope = 2; };")
     _nodes, edges = extract_config(_FakeConfigEntry(), ast)
-    inherits = [e for e in edges if e.kind == "inherits"]
+    inherits = [e for e in edges if e.kind == "INHERITS"]
     assert len(inherits) == 1
     assert inherits[0].dst_id is None
     assert inherits[0].attrs == {"raw": "SomeVanillaBase"}
@@ -137,7 +165,7 @@ def test_extract_config_nested_class_declares_edge_to_parent():
     ast = cfgparse.parse_text("class CfgVehicles { class Car { scope = 2; }; };")
     nodes, edges = extract_config(_FakeConfigEntry(), ast)
     by_name = {n.name: i for i, n in enumerate(nodes) if n.kind == "cfg_class"}
-    declares = [e for e in edges if e.kind == "declares"]
+    declares = [e for e in edges if e.kind == "DECLARES"]
     assert (by_name["CfgVehicles"], by_name["CfgVehicles.Car"]) in {
         (e.src_id, e.dst_id) for e in declares
     }
@@ -188,7 +216,7 @@ def test_extract_config_edge_ids_are_local_indices_into_nodes():
 def test_parse_config_entry_reads_loose_and_pbo_sources(tmp_path, make_pbo):
     (tmp_path / "config.cpp").write_text("class Loose { v = 1; };")
     src = Source("Mod", "mod", tmp_path, 0)
-    loose_entry = discover_configs([src])[0]
+    loose_entry = discover_configs([src])[0][0]
     ast = parse_config_entry(loose_entry)
     assert [c.name for c in ast] == ["Loose"]
 
@@ -196,7 +224,7 @@ def test_parse_config_entry_reads_loose_and_pbo_sources(tmp_path, make_pbo):
     (tmp_path / "sub" / "mod.pbo").write_bytes(
         make_pbo([(b"config.cpp", b"class InPbo { v = 2; };")])
     )
-    pbo_entry = discover_configs([Source("Mod2", "mod", tmp_path / "sub", 0)])[0]
+    pbo_entry = discover_configs([Source("Mod2", "mod", tmp_path / "sub", 0)])[0][0]
     ast2 = parse_config_entry(pbo_entry)
     assert [c.name for c in ast2] == ["InPbo"]
 
@@ -205,7 +233,7 @@ def test_parse_config_entry_autodetects_rapified_binary(tmp_path):
     data = (Path(__file__).parent / "fixtures" / "sample.bin").read_bytes()
     (tmp_path / "config.bin").write_bytes(data)
     src = Source("Mod", "mod", tmp_path, 0)
-    entry = discover_configs([src])[0]
+    entry = discover_configs([src])[0][0]
     assert entry.kind == "bin"
     ast = parse_config_entry(entry)
     assert len(ast) >= 1
@@ -217,7 +245,7 @@ def test_parse_config_entry_ignores_wrong_extension_hint(tmp_path):
     data = (Path(__file__).parent / "fixtures" / "sample.bin").read_bytes()
     (tmp_path / "config.cpp").write_bytes(data)
     src = Source("Mod", "mod", tmp_path, 0)
-    entry = discover_configs([src])[0]
+    entry = discover_configs([src])[0][0]
     assert entry.kind == "cpp"  # filename hint says text...
     ast = parse_config_entry(entry)  # ...but content-sniffing finds the real format
     assert len(ast) >= 1
@@ -237,7 +265,7 @@ def test_indexing_loop_tolerates_corrupt_config_among_good_ones(tmp_path):
     (tmp_path / "good2" / "config.cpp").write_text("class B { v = 2; };")
 
     src = Source("Mod", "mod", tmp_path, 0)
-    entries = discover_configs([src])
+    entries, _diagnostics = discover_configs([src])
     assert len(entries) == 3
 
     all_class_names = []
