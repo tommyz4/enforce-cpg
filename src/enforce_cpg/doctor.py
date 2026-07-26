@@ -5,6 +5,22 @@ sources resolved and their live parse coverage, whether a vanilla (core) source
 is configured, a diagnostics breakdown, and the unresolved-reference hotspots
 that usually mean a source still needs ingesting. Read-only; never raises on a
 bad file (parse failures are counted, not propagated).
+
+## Config coverage (config-ingestion Task 6)
+
+Per-source ``cfg_cpp``/``cfg_bin``/``cfg_parse_ok``/``cfg_bin_skipped``/
+``pbos_opened``/``pbos_failed``/``cfg_parse_rate`` are added once the project
+is indexed. Unlike the Script-side ``files``/``parse_ok``/``parse_rate``
+above (a deliberate *live* re-scan+re-parse, unaffected by whatever the last
+index run did), the config counters are read **only** from the store's
+actual last ``build_index`` run — ``cfg_class`` node counts and the
+``diagnostics`` table — never from a fresh ``discover_configs``/
+``parse_config_entry`` walk of the filesystem. A parallel walk here could
+disagree with what was actually indexed (a file that fails to parse looks
+identical to one that hasn't been scanned yet, from a filesystem-only pass);
+reading the real run's own record of what happened is the only way these
+counters can't lie about what a caller would actually get back from
+``resolve_config``/``audit_configs``.
 """
 
 from collections import Counter
@@ -27,6 +43,69 @@ def _parse_coverage(entries) -> tuple[int, int]:
         except Exception:  # noqa: BLE001 — coverage probe must never crash
             err += 1
     return ok, err
+
+
+def _diag_source(file_field: str, sources) -> str | None:
+    """Which configured source a diagnostics-table ``file`` value belongs
+    to, by path containment (the diagnostics table has no source_name
+    column). ``file_field`` may carry a ``pbo_path!inner_name`` suffix —
+    only the path portion before ``!`` is meaningful for this. Picks the
+    longest (most specific) matching source root, for the unlikely case of
+    nested source roots."""
+    base = Path(file_field.split("!", 1)[0])
+    best = None
+    for s in sources:
+        try:
+            base.relative_to(s.path)
+        except ValueError:
+            continue
+        if best is None or len(str(s.path)) > len(str(best.path)):
+            best = s
+    return best.name if best else None
+
+
+def _config_counts(sources, store) -> dict[str, dict]:
+    """Per-source config coverage, derived entirely from what the store's
+    last ``build_index`` run actually recorded (see module docstring)."""
+    files_by_source: dict[str, set[str]] = {}
+    pbos_opened_by_source: dict[str, set[str]] = {}
+    for n in store.nodes(kind="cfg_class"):
+        files_by_source.setdefault(n.source_name, set()).add(n.file)
+        base, sep, _inner = n.file.partition("!")
+        if sep:
+            pbos_opened_by_source.setdefault(n.source_name, set()).add(base)
+
+    bin_skipped_files: dict[str, list[str]] = {}
+    pbo_failed_count: dict[str, int] = {}
+    for d in store.diagnostics():
+        src_name = _diag_source(d["file"], sources)
+        if src_name is None:
+            continue
+        base = d["file"].split("!", 1)[0]
+        if d["kind"] == "config_parse_error" and base.lower().endswith(".bin"):
+            bin_skipped_files.setdefault(src_name, []).append(base)
+        if d["kind"] == "pbo_error":
+            pbo_failed_count[src_name] = pbo_failed_count.get(src_name, 0) + 1
+
+    out = {}
+    for s in sources:
+        files = files_by_source.get(s.name, set())
+        cfg_cpp = sum(1 for f in files if f.split("!")[-1].lower().endswith(".cpp"))
+        cfg_bin = sum(1 for f in files if f.split("!")[-1].lower().endswith(".bin"))
+        cfg_parse_ok = cfg_cpp + cfg_bin
+        skipped = bin_skipped_files.get(s.name, [])
+        total_attempts = cfg_parse_ok + len(skipped)
+        out[s.name] = {
+            "cfg_cpp": cfg_cpp,
+            "cfg_bin": cfg_bin,
+            "cfg_parse_ok": cfg_parse_ok,
+            "cfg_bin_skipped": len(skipped),
+            "cfg_bin_skipped_files": skipped,
+            "pbos_opened": len(pbos_opened_by_source.get(s.name, set())),
+            "pbos_failed": pbo_failed_count.get(s.name, 0),
+            "cfg_parse_rate": round(cfg_parse_ok / total_attempts, 4) if total_attempts else None,
+        }
+    return out
 
 
 def run(cfg: Config) -> dict:
@@ -75,6 +154,32 @@ def run(cfg: Config) -> dict:
         "diagnostic_files_top": [f for f, _ in Counter(d["file"] for d in diags).most_common(10)],
         "unresolved_top": raws.most_common(10),
     }
+
+    # Config coverage + warnings (config-ingestion Task 6) -- entirely from
+    # the store's real last build_index run, see module docstring.
+    cfg_counts = _config_counts(cfg.sources, store)
+    for s_dict in report["sources"]:
+        s_dict.update(cfg_counts.get(s_dict["name"], {}))
+
+        if s_dict["files"] > 0 and s_dict["cfg_parse_ok"] == 0:
+            report["warnings"].append(
+                f"Source '{s_dict['name']}' has {s_dict['files']} script file(s) but 0 "
+                "configs indexed — if this source ships a config.cpp/config.bin, "
+                "confirm it's discoverable (not excluded, not inside an unopenable PBO)."
+            )
+        skipped_files = s_dict.get("cfg_bin_skipped_files") or []
+        if skipped_files:
+            names = ", ".join(skipped_files)
+            report["warnings"].append(
+                f"Source '{s_dict['name']}': {len(skipped_files)} config.bin file(s) "
+                f"skipped (unrapifiable/unsupported rapified version): {names}."
+            )
+        if s_dict["pbos_opened"] == 0 and s_dict.get("pbos_failed", 0) > 0:
+            report["warnings"].append(
+                f"Source '{s_dict['name']}': {s_dict['pbos_failed']} PBO(s) found but "
+                "none could be opened — the source may be corrupt or not a real PBO."
+            )
+
     return report
 
 
@@ -89,8 +194,13 @@ def format_report(report: dict) -> str:
     for s in report["sources"]:
         rate = "n/a" if s["parse_rate"] is None else f"{s['parse_rate']:.1%}"
         mark = "ok" if s["resolved"] else "MISSING"
-        lines.append(f"  [{s['load_order']}] {s['name']} ({s['kind']}) — {mark}, "
-                     f"{s['files']} files, parse {rate}")
+        line = (f"  [{s['load_order']}] {s['name']} ({s['kind']}) — {mark}, "
+                f"{s['files']} files, parse {rate}")
+        if "cfg_parse_ok" in s:
+            cfg_rate = "n/a" if s["cfg_parse_rate"] is None else f"{s['cfg_parse_rate']:.1%}"
+            line += (f"; configs {s['cfg_parse_ok']} ok ({s['cfg_cpp']} cpp, {s['cfg_bin']} bin)"
+                     f", {s['cfg_bin_skipped']} skipped, parse {cfg_rate}")
+        lines.append(line)
     idx = report["index"]
     lines.append("")
     if not idx.get("indexed"):

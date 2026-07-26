@@ -1,10 +1,23 @@
-"""stdio MCP server exposing the 12 enforce-cpg tools.
+"""stdio MCP server exposing the enforce-cpg tools (14, as of config-ingestion
+Task 6's ``resolve_config``/``audit_configs``).
 
 The transport layer is a thin shell. All tool behavior lives in ``Dispatcher``,
 which is transport-free, returns JSON strings, and never raises: a missing
 required argument or any internal error degrades to
 ``{"results": [], "note": ...}`` so a single bad call can never crash the
 server.
+
+## Script vs. config evidence (config-ingestion Task 6)
+
+``audit_overrides`` and ``audit_configs`` look similar but audit two
+disjoint layers and must never be treated as substitutes for each other:
+``audit_overrides`` covers Enforce **Script method** overrides only
+(``method_def`` nodes) and says nothing about config (``cfg_class``/
+``cfg_property``) content; ``audit_configs`` is the config analogue. This
+distinction is stated explicitly in ``audit_overrides``' own tool
+description below because conflating the two caused a real misdiagnosis on
+2026-07-25 (a clean ``audit_overrides`` result was read as "config is also
+clean", when config had never been audited at all).
 """
 
 import asyncio
@@ -51,6 +64,10 @@ class Dispatcher:
                                                      cls=args.get("cls")))
             if tool == "audit_overrides":
                 return json.dumps(query.audit_overrides(self.store))
+            if tool == "resolve_config":
+                return json.dumps(query.resolve_config(self.store, args["cls"], args["property"]))
+            if tool == "audit_configs":
+                return json.dumps(query.audit_configs(self.store))
             if tool == "mod_surface":
                 return json.dumps(query.mod_surface(self.store, args["source"]))
             if tool == "doctor":
@@ -158,7 +175,36 @@ _TOOL_SPECS: dict[str, tuple[str, dict]] = {
         },
     ),
     "audit_overrides": (
-        "Corpus-wide override audit: every place a modded layer overrides a method WITHOUT super, silently disabling every earlier layer (a common DayZ modding footgun).",
+        "Corpus-wide override audit: every place a modded layer overrides a method WITHOUT super, "
+        "silently disabling every earlier layer (a common DayZ modding footgun). "
+        "SCRIPT METHODS ONLY — this covers Enforce Script method_def overrides and says nothing "
+        "about config (cfgVehicles/cfgWeapons/etc. class+property) content. A clean result here is "
+        "NOT evidence that config is also clean; use audit_configs for that.",
+        {"type": "object", "properties": {}},
+    ),
+    "resolve_config": (
+        "Resolve a config class+property (e.g. a cfgVehicles/cfgWeapons entry) to its effective "
+        "runtime value by folding every source layer in load order — config's analogue of "
+        "resolve_method. Returns the fold chain and the final value.",
+        {
+            "type": "object",
+            "properties": {
+                "cls": {"type": "string", "description": "Dot-qualified config class name, e.g. 'CfgVehicles.Car'."},
+                "property": {"type": "string", "description": "Property name."},
+            },
+            "required": ["cls", "property"],
+        },
+    ),
+    "audit_configs": (
+        "Corpus-wide config clobber audit: every place a later layer's '=' silently discards one or "
+        "more earlier layers of the same class's own property — the config analogue of "
+        "audit_overrides. Each finding carries two labels to cut through layer noise (on a real "
+        "corpus, most non-first '=' redeclarations are byte-identical no-ops, not real damage): "
+        "discards_append=true means at least one discarded layer was a '+=' (an array another mod "
+        "built up, silently thrown away — the headline case this tool exists to catch); "
+        "value_changed=false means this layer re-declared the exact same value the fold already had "
+        "(verbatim redeclaration, not a clobber). Prioritize discards_append=true and "
+        "value_changed=true findings; treat value_changed=false rows as low-signal noise.",
         {"type": "object", "properties": {}},
     ),
     "mod_surface": (

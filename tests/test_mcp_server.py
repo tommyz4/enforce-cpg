@@ -91,8 +91,64 @@ def test_build_server_lists_all_tools(tmp_path):
     assert names == sorted([
         "reindex", "find_symbol", "find_references", "find_callers",
         "resolve_method", "get_inheritance", "impact_of_change", "get_overview",
-        "audit_overrides", "mod_surface", "doctor", "ingest",
+        "audit_overrides", "resolve_config", "audit_configs", "mod_surface",
+        "doctor", "ingest",
     ])
+    # resolve_config/audit_configs (config-ingestion Task 6) registered with
+    # their documented parameter names.
+    by_name = {t.name: t for t in tools}
+    assert set(by_name["resolve_config"].inputSchema["required"]) == {"cls", "property"}
+    assert by_name["audit_configs"].inputSchema["properties"] == {}
+    # audit_overrides' description must point callers at audit_configs for
+    # config evidence (the 2026-07-25 misdiagnosis this exists to prevent).
+    assert "audit_configs" in by_name["audit_overrides"].description
+    assert "script" in by_name["audit_overrides"].description.lower()
     # Attribution exposed over the protocol via instructions.
     from enforce_cpg import ATTRIBUTION
     assert server.instructions == ATTRIBUTION
+
+
+# --- resolve_config / audit_configs (config-ingestion Task 6) ---------------
+
+
+def _cfg_with_config_sources(tmp_path):
+    modA = tmp_path / "modA_cfg"
+    modA.mkdir()
+    (modA / "config.cpp").write_text('class Plot { attachments[] = {"x"}; };')
+    modB = tmp_path / "modB_cfg"
+    modB.mkdir()
+    (modB / "config.cpp").write_text('class Plot { attachments[] += {"y"}; };')
+    db = tmp_path / "db.sqlite"
+    c = tmp_path / "c.toml"
+    c.write_text(f'''
+[project]
+name="mini"
+db_path="{db}"
+[[sources]]
+name="modA"
+kind="mod"
+path="{modA}"
+[[sources]]
+name="modB"
+kind="mod"
+path="{modB}"
+''')
+    return c
+
+
+def test_dispatch_resolve_config(tmp_path):
+    cfg_path = _cfg_with_config_sources(tmp_path)
+    build_index(load_config(cfg_path), full=True)
+    disp = mcp_server.Dispatcher(cfg_path)
+    out = json.loads(disp.call("resolve_config", {"cls": "Plot", "property": "attachments"}))
+    assert out["value"] == ["x", "y"]
+    assert [c["source"] for c in out["chain"]] == ["modA", "modB"]
+
+
+def test_dispatch_audit_configs(tmp_path):
+    cfg_path = _cfg_with_config_sources(tmp_path)
+    build_index(load_config(cfg_path), full=True)
+    disp = mcp_server.Dispatcher(cfg_path)
+    out = json.loads(disp.call("audit_configs", {}))
+    # A pure "+=" append is not a clobber -- audit_configs reports nothing here.
+    assert out == []
