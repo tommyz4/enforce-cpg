@@ -181,19 +181,23 @@ _TOOL_SPECS: dict[str, tuple[str, dict]] = {
         },
     ),
     "audit_overrides": (
-        "Corpus-wide override audit: every place a modded layer overrides a method WITHOUT super, "
-        "silently disabling every earlier layer (a common DayZ modding footgun). "
-        "SCRIPT METHODS ONLY — this covers Enforce Script method_def overrides and says nothing "
-        "about config (cfgVehicles/cfgWeapons/etc. class+property) content. A clean result here is "
-        "NOT evidence that config is also clean; use audit_configs for that.",
+        (
+            "Corpus-wide override audit: every place a modded layer overrides a method WITHOUT super, "
+            "silently disabling every earlier layer (a common DayZ modding footgun). "
+            "SCRIPT METHODS ONLY — this covers Enforce Script method_def overrides and says nothing "
+            "about config (cfgVehicles/cfgWeapons/etc. class+property) content. A clean result here is "
+            "NOT evidence that config is also clean; use audit_configs for that."
+        ),
         {"type": "object", "properties": {}},
     ),
     "resolve_config": (
-        "Resolve a config class+property (e.g. a cfgVehicles/cfgWeapons entry) to its effective "
-        "runtime value by folding every source layer in load order — config's analogue of "
-        "resolve_method. Returns the fold chain, the final value, and class_found: false means "
-        "the class itself was never declared anywhere (likely a typo); true with an empty chain "
-        "means the class exists but this property is genuinely never set.",
+        (
+            "Resolve a config class+property (e.g. a cfgVehicles/cfgWeapons entry) to its effective "
+            "runtime value by folding every source layer in load order — config's analogue of "
+            "resolve_method. Returns the fold chain, the final value, and class_found: false means "
+            "the class itself was never declared anywhere (likely a typo); true with an empty chain "
+            "means the class exists but this property is genuinely never set."
+        ),
         {
             "type": "object",
             "properties": {
@@ -204,15 +208,17 @@ _TOOL_SPECS: dict[str, tuple[str, dict]] = {
         },
     ),
     "audit_configs": (
-        "Corpus-wide config clobber audit: every place a later layer's '=' silently discards one or "
-        "more earlier layers of the same class's own property — the config analogue of "
-        "audit_overrides. Each finding carries two labels to cut through layer noise (on a real "
-        "corpus, most non-first '=' redeclarations are byte-identical no-ops, not real damage): "
-        "discards_append=true means at least one discarded layer was a '+=' (an array another mod "
-        "built up, silently thrown away — the headline case this tool exists to catch); "
-        "value_changed=false means this layer re-declared the exact same value the fold already had "
-        "(verbatim redeclaration, not a clobber). Prioritize discards_append=true and "
-        "value_changed=true findings; treat value_changed=false rows as low-signal noise.",
+        (
+            "Corpus-wide config clobber audit: every place a later layer's '=' silently discards one or "
+            "more earlier layers of the same class's own property — the config analogue of "
+            "audit_overrides. Each finding carries two labels to cut through layer noise (on a real "
+            "corpus, most non-first '=' redeclarations are byte-identical no-ops, not real damage): "
+            "discards_append=true means at least one discarded layer was a '+=' (an array another mod "
+            "built up, silently thrown away — the headline case this tool exists to catch); "
+            "value_changed=false means this layer re-declared the exact same value the fold already had "
+            "(verbatim redeclaration, not a clobber). Prioritize discards_append=true and "
+            "value_changed=true findings; treat value_changed=false rows as low-signal noise."
+        ),
         {"type": "object", "properties": {}},
     ),
     "mod_surface": (

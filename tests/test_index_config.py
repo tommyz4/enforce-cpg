@@ -221,8 +221,8 @@ def test_build_index_guards_malformed_local_edge_index(tmp_path, monkeypatch):
     build_index must not raise, the nodes must still land, the good edge
     must still land, and each bad edge must be recorded as a diagnostic
     instead of silently dropped or fatal."""
-    from enforce_cpg.model import Edge, Node, Span
     import enforce_cpg.index as index_mod
+    from enforce_cpg.model import Edge, Node, Span
 
     src = tmp_path / "modZ"
     src.mkdir()

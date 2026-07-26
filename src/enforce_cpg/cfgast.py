@@ -26,7 +26,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-__all__ = ["ConfigProperty", "ConfigClass"]
+__all__ = ["ConfigClass", "ConfigProperty"]
 
 
 @dataclass
@@ -56,6 +56,6 @@ class ConfigClass:
     parent: str | None
     line: int = field(default=0, compare=False)
     properties: list[ConfigProperty] = field(default_factory=list)
-    classes: list["ConfigClass"] = field(default_factory=list)
+    classes: list[ConfigClass] = field(default_factory=list)
     is_extern: bool = False
     is_delete: bool = False

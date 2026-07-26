@@ -323,7 +323,7 @@ def parse_bin(data: bytes) -> list[ConfigClass]:
     if len(data) < _HEADER.size:
         raise DerapError("truncated: file shorter than the rapified header")
 
-    magic, version, _reserved, _enum_offset = _HEADER.unpack_from(data, 0)
+    _magic, version, _reserved, _enum_offset = _HEADER.unpack_from(data, 0)
     if version not in SUPPORTED_VERSIONS:
         raise DerapError(
             f"unsupported rapified version {version} "

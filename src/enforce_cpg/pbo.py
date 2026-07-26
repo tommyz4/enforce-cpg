@@ -32,9 +32,10 @@ from __future__ import annotations
 
 import io
 import struct
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO, Callable, Iterator
+from typing import BinaryIO
 
 # Packing-field fourCCs. Stored on disk as the literal bytes shown in the
 # comment (confirmed against real PBOs / the real decompressor); as a
