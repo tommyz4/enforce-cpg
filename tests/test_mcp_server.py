@@ -94,6 +94,10 @@ def test_build_server_lists_all_tools(tmp_path):
         "audit_overrides", "resolve_config", "audit_configs", "mod_surface",
         "doctor", "ingest",
     ])
+    # Computed, not hardcoded a second time -- _list_tools must serve exactly
+    # what's registered in _TOOL_SPECS, so this can never silently drift the
+    # way the "12 tools" prose comments did when this task added 2 more.
+    assert len(tools) == len(mcp_server._TOOL_SPECS)
     # resolve_config/audit_configs (config-ingestion Task 6) registered with
     # their documented parameter names.
     by_name = {t.name: t for t in tools}

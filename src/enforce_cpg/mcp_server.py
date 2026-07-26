@@ -1,5 +1,7 @@
-"""stdio MCP server exposing the enforce-cpg tools (14, as of config-ingestion
-Task 6's ``resolve_config``/``audit_configs``).
+"""stdio MCP server exposing the full enforce-cpg tool surface — see
+``_TOOL_SPECS`` for the current, single-source-of-truth tool count (a
+hardcoded number here is exactly what went stale at "12 tools" when
+config-ingestion Task 6 added ``resolve_config``/``audit_configs``).
 
 The transport layer is a thin shell. All tool behavior lives in ``Dispatcher``,
 which is transport-free, returns JSON strings, and never raises: a missing
@@ -85,8 +87,12 @@ class Dispatcher:
             return json.dumps({"results": [], "note": f"error: {e}"})
 
 
-# Tool name -> (description, JSON input schema). Single auditable source of the
-# 12-tool surface; both list_tools and the docs derive from it.
+# Tool name -> (description, JSON input schema). Single auditable source of
+# the whole tool surface (see len(_TOOL_SPECS) — deliberately not hardcoded
+# here, since a hardcoded count is exactly what went stale at "12 tools"
+# when config-ingestion Task 6 added resolve_config/audit_configs; both
+# list_tools and the docs derive from this dict, and test_mcp_server.py's
+# test_build_server_lists_all_tools asserts the served count against it).
 _TOOL_SPECS: dict[str, tuple[str, dict]] = {
     "reindex": (
         "Rebuild the code property graph index. full=true forces a from-scratch rebuild; otherwise only changed files are re-indexed.",
@@ -238,7 +244,9 @@ _TOOL_SPECS: dict[str, tuple[str, dict]] = {
 
 
 def build_server(cfg_path: Path):
-    """Build (but do not serve) a configured MCP ``Server`` exposing the 12 tools.
+    """Build (but do not serve) a configured MCP ``Server`` exposing every tool
+    registered in ``_TOOL_SPECS`` (count intentionally not hardcoded here — see
+    that dict's comment).
 
     Kept separate from ``_run_stdio`` so the wiring can be exercised
     transport-free in tests.

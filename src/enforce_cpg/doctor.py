@@ -66,7 +66,20 @@ def _diag_source(file_field: str, sources) -> str | None:
 
 def _config_counts(sources, store) -> dict[str, dict]:
     """Per-source config coverage, derived entirely from what the store's
-    last ``build_index`` run actually recorded (see module docstring)."""
+    last ``build_index`` run actually recorded (see module docstring).
+
+    Both failure tallies below key on the **distinct failing file path**
+    (a ``set``), not a per-diagnostic-row count. ``build_index`` only clears
+    the diagnostics table on a ``full=True`` rebuild (``store.reset()``);
+    an incremental (``full=False``) reindex — the MCP ``reindex`` tool's
+    default — re-runs config discovery/parsing every time without clearing
+    prior diagnostics, so the *same* still-broken file accumulates a fresh
+    diagnostic row on every call. Counting rows would make
+    ``cfg_bin_skipped``/``pbos_failed`` (and the ``cfg_parse_rate`` derived
+    from them) grow without bound for an unchanged corpus; counting
+    distinct paths reports the true, stable "how many files are broken"
+    regardless of how many times doctor's last reindex happened to run.
+    """
     files_by_source: dict[str, set[str]] = {}
     pbos_opened_by_source: dict[str, set[str]] = {}
     for n in store.nodes(kind="cfg_class"):
@@ -75,17 +88,17 @@ def _config_counts(sources, store) -> dict[str, dict]:
         if sep:
             pbos_opened_by_source.setdefault(n.source_name, set()).add(base)
 
-    bin_skipped_files: dict[str, list[str]] = {}
-    pbo_failed_count: dict[str, int] = {}
+    bin_skipped_files: dict[str, set[str]] = {}
+    pbo_failed_files: dict[str, set[str]] = {}
     for d in store.diagnostics():
         src_name = _diag_source(d["file"], sources)
         if src_name is None:
             continue
         base = d["file"].split("!", 1)[0]
         if d["kind"] == "config_parse_error" and base.lower().endswith(".bin"):
-            bin_skipped_files.setdefault(src_name, []).append(base)
+            bin_skipped_files.setdefault(src_name, set()).add(base)
         if d["kind"] == "pbo_error":
-            pbo_failed_count[src_name] = pbo_failed_count.get(src_name, 0) + 1
+            pbo_failed_files.setdefault(src_name, set()).add(base)
 
     out = {}
     for s in sources:
@@ -93,7 +106,8 @@ def _config_counts(sources, store) -> dict[str, dict]:
         cfg_cpp = sum(1 for f in files if f.split("!")[-1].lower().endswith(".cpp"))
         cfg_bin = sum(1 for f in files if f.split("!")[-1].lower().endswith(".bin"))
         cfg_parse_ok = cfg_cpp + cfg_bin
-        skipped = bin_skipped_files.get(s.name, [])
+        skipped = sorted(bin_skipped_files.get(s.name, set()))
+        failed_pbos = pbo_failed_files.get(s.name, set())
         total_attempts = cfg_parse_ok + len(skipped)
         out[s.name] = {
             "cfg_cpp": cfg_cpp,
@@ -102,7 +116,7 @@ def _config_counts(sources, store) -> dict[str, dict]:
             "cfg_bin_skipped": len(skipped),
             "cfg_bin_skipped_files": skipped,
             "pbos_opened": len(pbos_opened_by_source.get(s.name, set())),
-            "pbos_failed": pbo_failed_count.get(s.name, 0),
+            "pbos_failed": len(failed_pbos),
             "cfg_parse_rate": round(cfg_parse_ok / total_attempts, 4) if total_attempts else None,
         }
     return out
@@ -140,6 +154,7 @@ def run(cfg: Config) -> dict:
         return report
 
     store = Store(cfg.db_path)
+    all_nodes = store.nodes()
     diags = store.diagnostics()
     raws: Counter = Counter()
     for e in store.edges():
@@ -149,11 +164,20 @@ def run(cfg: Config) -> dict:
                 raws[raw] += 1
     report["index"] = {
         "indexed": True,
-        "nodes": len(store.nodes()),
+        "nodes": len(all_nodes),
         "diagnostics": dict(Counter(d["kind"] for d in diags)),
         "diagnostic_files_top": [f for f, _ in Counter(d["file"] for d in diags).most_common(10)],
         "unresolved_top": raws.most_common(10),
     }
+
+    # Sources that have actually produced at least one node (script or
+    # config) in the store -- i.e. build_index has actually run for them at
+    # least once. A source can be freshly added to enforce-cpg.toml and
+    # doctor run before the next reindex; its live filesystem scan above
+    # (`files`) would then find real script files while the store has
+    # nothing at all for it yet. That's "not indexed yet", not "indexed with
+    # 0 configs" -- the warning below must not conflate the two.
+    indexed_source_names = {n.source_name for n in all_nodes}
 
     # Config coverage + warnings (config-ingestion Task 6) -- entirely from
     # the store's real last build_index run, see module docstring.
@@ -161,7 +185,8 @@ def run(cfg: Config) -> dict:
     for s_dict in report["sources"]:
         s_dict.update(cfg_counts.get(s_dict["name"], {}))
 
-        if s_dict["files"] > 0 and s_dict["cfg_parse_ok"] == 0:
+        if (s_dict["files"] > 0 and s_dict["cfg_parse_ok"] == 0
+                and s_dict["name"] in indexed_source_names):
             report["warnings"].append(
                 f"Source '{s_dict['name']}' has {s_dict['files']} script file(s) but 0 "
                 "configs indexed — if this source ships a config.cpp/config.bin, "
@@ -174,10 +199,11 @@ def run(cfg: Config) -> dict:
                 f"Source '{s_dict['name']}': {len(skipped_files)} config.bin file(s) "
                 f"skipped (unrapifiable/unsupported rapified version): {names}."
             )
-        if s_dict["pbos_opened"] == 0 and s_dict.get("pbos_failed", 0) > 0:
+        if s_dict.get("pbos_failed", 0) > 0:
             report["warnings"].append(
-                f"Source '{s_dict['name']}': {s_dict['pbos_failed']} PBO(s) found but "
-                "none could be opened — the source may be corrupt or not a real PBO."
+                f"Source '{s_dict['name']}': {s_dict['pbos_failed']} PBO(s) could not be "
+                f"opened ({s_dict['pbos_opened']} opened successfully) — the source may be "
+                "corrupt or not a real PBO."
             )
 
     return report

@@ -169,3 +169,113 @@ def test_doctor_pbo_source_with_nothing_openable_warns(tmp_path, make_pbo):
     assert s["pbos_opened"] == 0 and s["pbos_failed"] == 1
     assert any("could not be opened" in w.lower() or "none could be opened" in w.lower()
                for w in rep["warnings"])
+
+
+# --- code-review round 2 (2026-07-26): regression coverage for 4 findings ---
+
+
+def test_doctor_config_counters_stable_across_incremental_reindex(tmp_path, make_pbo):
+    """The Important finding: build_index only clears the diagnostics table
+    on full=True (store.reset()); an incremental (full=False) reindex --
+    the MCP `reindex` tool's default -- re-discovers/re-parses every config
+    entry again without clearing prior diagnostics, so the SAME still-bad
+    config.bin and the SAME still-unopenable PBO each add a fresh
+    diagnostic row every call. If doctor counted diagnostic rows (the
+    original bug), cfg_bin_skipped/pbos_failed and the cfg_parse_rate
+    derived from them would inflate/degrade on every subsequent doctor
+    call even though nothing about the corpus changed. They must instead
+    count distinct failing file paths and stay constant."""
+    src = tmp_path / "modC_src"
+    src.mkdir()
+    (src / "config.cpp").write_text('class A { v = 1; };')  # 1 good
+    bad = bytearray((FIXTURES / "sample.bin").read_bytes())
+    bad[4] = 0xFE  # corrupt the rapified version field -> DerapError
+    (src / "config.bin").write_bytes(bytes(bad))  # 1 bad, always fails the same way
+    (src / "bad.pbo").write_bytes(b"not a real pbo header at all, way too short")  # 1 bad pbo
+    cfg_path = _write_single_source_cfg(tmp_path, src)
+    cfg = load_config(cfg_path)
+    build_index(cfg, full=True)
+
+    reports = [doctor.run(cfg)]
+    for _ in range(2):
+        build_index(cfg, full=False)  # re-discovers + re-fails the same 2 bad files again
+        reports.append(doctor.run(cfg))
+
+    sources = [next(s for s in r["sources"] if s["name"] == "modC") for r in reports]
+    assert [s["cfg_bin_skipped"] for s in sources] == [1, 1, 1]
+    assert [s["pbos_failed"] for s in sources] == [1, 1, 1]
+    rates = {s["cfg_parse_rate"] for s in sources}
+    assert len(rates) == 1, f"cfg_parse_rate drifted across incremental reindexes: {rates}"
+
+
+def test_doctor_pbo_warning_fires_on_partial_pbo_failure(tmp_path, make_pbo):
+    """Reviewer-reproduced gap: the old `pbos_opened == 0 and pbos_failed >
+    0` guard meant a source with e.g. 17 good PBOs and 1 corrupt one (some
+    opened successfully) produced ZERO warnings -- the corrupt PBO was
+    silently invisible. The warning must fire whenever ANY PBO failed,
+    regardless of how many others succeeded."""
+    src = tmp_path / "modC_src"
+    src.mkdir()
+    (src / "good.pbo").write_bytes(
+        make_pbo([(b"config.cpp", b'class A { v = 1; };')])
+    )
+    (src / "bad.pbo").write_bytes(b"not a real pbo header at all, way too short")
+    cfg_path = _write_single_source_cfg(tmp_path, src)
+    cfg = load_config(cfg_path)
+    build_index(cfg, full=True)
+
+    rep = doctor.run(cfg)
+    s = next(s for s in rep["sources"] if s["name"] == "modC")
+    assert s["pbos_opened"] == 1 and s["pbos_failed"] == 1  # partial failure, not total
+    assert any("could not be opened" in w.lower() for w in rep["warnings"])
+
+
+def test_doctor_no_configs_warning_suppressed_before_first_index(tmp_path):
+    """Reviewer-reproduced gap: `files` (script count) comes from a LIVE
+    filesystem scan, but `cfg_parse_ok` comes from the store's last index
+    run -- a source freshly added to enforce-cpg.toml, with doctor run
+    BEFORE the next reindex, has real script files on disk (files > 0) but
+    zero nodes of any kind in the store yet (never indexed at all). That
+    must read as "not indexed yet", not "0 configs indexed" -- the store
+    has no run for this source to judge at all."""
+    # Index a project with only 'modA' (no config.cpp anywhere).
+    db = tmp_path / "db.sqlite"
+    c = tmp_path / "c.toml"
+    modA = tmp_path / "modA_src"
+    modA.mkdir()
+    (modA / "Foo.c").write_text("class Foo { void Bar() {} }")
+    c.write_text(f'''
+[project]
+name="mini"
+db_path="{db}"
+[[sources]]
+name="modA"
+kind="mod"
+path="{modA}"
+''')
+    build_index(load_config(c), full=True)
+
+    # Now add a brand-new 'modB' source with real script files on disk, but
+    # do NOT reindex before calling doctor.
+    modB = tmp_path / "modB_src"
+    modB.mkdir()
+    (modB / "Bar.c").write_text("class Bar { void Baz() {} }")
+    c.write_text(f'''
+[project]
+name="mini"
+db_path="{db}"
+[[sources]]
+name="modA"
+kind="mod"
+path="{modA}"
+[[sources]]
+name="modB"
+kind="mod"
+path="{modB}"
+''')
+
+    rep = doctor.run(load_config(c))
+    modB_dict = next(s for s in rep["sources"] if s["name"] == "modB")
+    assert modB_dict["files"] > 0  # the live scan does see modB's script file
+    assert not any("modB" in w and ("no configs" in w.lower() or "0 configs indexed" in w.lower())
+                   for w in rep["warnings"])

@@ -184,3 +184,58 @@ def test_build_index_incremental_reprocesses_configs_without_duplicating(tmp_pat
     st = Store(cfg.db_path)
     a_nodes = [n for n in st.nodes(kind="cfg_class") if n.attrs["name"] == "A"]
     assert len(a_nodes) == 1
+
+
+# --- code-review round 2 (2026-07-26): defensive edge-remap guard ----------
+
+
+def test_build_index_guards_malformed_local_edge_index(tmp_path, monkeypatch):
+    """extract_config's contract promises every returned edge's src_id/
+    dst_id is a valid local index into its own returned nodes list -- but
+    index.py must not simply trust that blindly. Before this guard, a
+    KeyError on ``id_map[edge.dst_id]`` would propagate out of the whole
+    config loop (not just skip one bad edge), rolling back the entire
+    st.transaction() and breaching this module's documented "never
+    crashes on bad input" posture. Simulate a buggy extract_config
+    returning out-of-range edges alongside good nodes and one good edge:
+    build_index must not raise, the nodes must still land, the good edge
+    must still land, and each bad edge must be recorded as a diagnostic
+    instead of silently dropped or fatal."""
+    from enforce_cpg.model import Edge, Node, Span
+    import enforce_cpg.index as index_mod
+
+    src = tmp_path / "modZ"
+    src.mkdir()
+    (src / "config.cpp").write_text("class A { v = 1; };")
+
+    def _fake_extract_config(entry, ast):
+        n0 = Node(id=None, kind="cfg_class", name="A", owner="", source_name=entry.source_name,
+                   file="fake", span=Span(1, 0, 1, 0), attrs={"load_order": 0})
+        n1 = Node(id=None, kind="cfg_property", name="v", owner="A", source_name=entry.source_name,
+                   file="fake", span=Span(1, 0, 1, 0), attrs={"load_order": 0})
+        nodes = [n0, n1]
+        edges = [
+            Edge(0, 1, "DECLARES", {}),   # valid
+            Edge(0, 99, "DECLARES", {}),  # out-of-range dst -- must not crash
+            Edge(99, 1, "DECLARES", {}),  # out-of-range src -- must not crash
+        ]
+        return nodes, edges
+
+    monkeypatch.setattr(index_mod, "extract_config", _fake_extract_config)
+
+    cfg = _cfg(tmp_path, [Source("modZ", "mod", src, 0)])
+    stats = build_index(cfg, full=True)  # must not raise
+    assert stats["configs"] == 1
+
+    st = Store(cfg.db_path)
+    cfg_class = next(n for n in st.nodes(kind="cfg_class") if n.name == "A")
+    cfg_prop = next(n for n in st.nodes(kind="cfg_property") if n.name == "v")
+
+    declares = [e for e in st.edges(kind="DECLARES")
+                if e.src_id == cfg_class.id or e.dst_id == cfg_class.id
+                or e.src_id == cfg_prop.id or e.dst_id == cfg_prop.id]
+    assert len(declares) == 1  # only the one valid edge landed
+    assert declares[0].src_id == cfg_class.id and declares[0].dst_id == cfg_prop.id
+
+    bad_edge_diags = [d for d in st.diagnostics() if d["kind"] == "config_edge_error"]
+    assert len(bad_edge_diags) == 2

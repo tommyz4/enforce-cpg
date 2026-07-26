@@ -156,8 +156,22 @@ def build_index(cfg: Config, *, full: bool = True) -> dict:
                 id_map[i] = st.add_node(n)
                 n_nodes += 1
             for edge in edges:
-                dst_id = id_map[edge.dst_id] if edge.dst_id is not None else None
-                st.add_edge(Edge(id_map[edge.src_id], dst_id, edge.kind, edge.attrs))
+                try:
+                    src_id = id_map[edge.src_id]
+                    dst_id = id_map[edge.dst_id] if edge.dst_id is not None else None
+                except KeyError:
+                    # A local index outside id_map's range means extract_config
+                    # returned an edge that doesn't correspond to any node it
+                    # also returned — never trust it enough to write a wrong
+                    # (or crashing) edge; record and skip just this edge, not
+                    # the whole entry (its nodes are still good).
+                    st.add_diagnostic(
+                        str(ce.path), "config_edge_error",
+                        f"edge {edge.kind} (src={edge.src_id!r}, dst={edge.dst_id!r}) "
+                        "references a local node index out of range for this entry's "
+                        f"{len(nodes)} extracted node(s) — skipped")
+                    continue
+                st.add_edge(Edge(src_id, dst_id, edge.kind, edge.attrs))
             n_configs += 1
 
     return {"files": len(entries), "nodes": n_nodes,
