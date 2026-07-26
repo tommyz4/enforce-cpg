@@ -246,10 +246,14 @@ def resolve_config(store, cls, prop) -> dict:
             elif value is None:
                 value = v if isinstance(v, list) else [v]
             else:
-                store.add_diagnostic(
-                    n.file, "config_fold_scalar_append",
-                    f"{cls}.{prop}: '+=' applied to a non-list prior value "
-                    f"(source={n.source_name}, line={n.span.start_line})")
+                # An MCP read tool must not mutate the store on every call --
+                # dedupe against what's already recorded rather than writing
+                # a fresh identical row each time resolve_config is queried.
+                detail = (f"{cls}.{prop}: '+=' applied to a non-list prior value "
+                          f"(source={n.source_name}, line={n.span.start_line})")
+                if not any(d["file"] == n.file and d["kind"] == "config_fold_scalar_append"
+                           and d["detail"] == detail for d in store.diagnostics()):
+                    store.add_diagnostic(n.file, "config_fold_scalar_append", detail)
                 value = v
         else:  # "="
             value = v
@@ -262,11 +266,29 @@ def resolve_config(store, cls, prop) -> dict:
 def audit_configs(store) -> list[dict]:
     """Corpus-wide config clobber audit, the config analogue of
     ``audit_overrides``: every place a later layer's ``"="`` silently
-    discards one or more earlier layers (typically a ``"+="`` array another
-    mod built up) of the *same* class's own property -- inheritance is not
-    folded in here, mirroring ``audit_overrides``'s exact-``(owner, name)``
-    grouping. Each row: ``{class, property, source, file, line,
-    discarded_layers}``.
+    discards one or more earlier layers of the *same* class's own property
+    -- inheritance is not folded in here, mirroring ``audit_overrides``'s
+    exact-``(owner, name)`` grouping. Reports every non-first ``"="`` row
+    (the brief's literal rule; a consumer decides what to do with the
+    ``discards_append``/``value_changed`` labels below -- rows are never
+    filtered out based on them).
+
+    A non-first ``"="`` is not automatically a real clobber: reopening the
+    exact same value verbatim (e.g. a mod shipping a byte-identical copy of
+    a vanilla declaration) is layer noise, not damage, and doesn't discard
+    anything the way replacing an accumulated ``"+="`` array does. Each row
+    therefore also carries:
+
+    - ``discards_append``: ``True`` iff at least one of the ``i`` discarded
+      earlier layers was itself a ``"+="`` -- the headline case this
+      feature exists to catch (an array another mod built up, silently
+      thrown away).
+    - ``value_changed``: ``True`` iff this layer's own declared value
+      differs from what the fold would have produced from the earlier
+      layers alone (i.e. it isn't a verbatim redeclaration).
+
+    Each row: ``{class, property, source, file, line, discarded_layers,
+    discards_append, value_changed}``.
     """
     groups: dict = {}
     for n in store.nodes(kind="cfg_property"):
@@ -276,15 +298,31 @@ def audit_configs(store) -> list[dict]:
         if len(props) < 2:
             continue
         stack = sorted(props, key=lambda n: (n.attrs.get("load_order", 0), n.id))
+        acc = None
+        saw_append = False
         for i, n in enumerate(stack):
-            if i == 0:
-                continue
-            if n.attrs.get("op") == "=":
+            op = n.attrs.get("op")
+            v = n.attrs.get("value")
+            if i > 0 and op == "=":
                 out.append({
                     "class": owner, "property": name, "source": n.source_name,
                     "file": n.file, "line": n.span.start_line,
                     "discarded_layers": i,
+                    "discards_append": saw_append,
+                    "value_changed": v != acc,
                 })
+            # Advance the same fold state resolve_config would compute, so
+            # value_changed compares against what was actually accumulated.
+            if op == "+=":
+                saw_append = True
+                if isinstance(acc, list):
+                    acc = acc + (v if isinstance(v, list) else [v])
+                elif acc is None:
+                    acc = v if isinstance(v, list) else [v]
+                else:
+                    acc = v
+            else:
+                acc = v
     return out
 
 

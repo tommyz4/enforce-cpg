@@ -129,3 +129,80 @@ def test_scalar_accumulator_plus_equals_is_diagnostic_not_crash(tmp_path):
     assert r["value"] == [2]  # treated as replace, not a crash
     diags = st.diagnostics()
     assert any(d["kind"] == "config_fold_scalar_append" for d in diags)
+
+
+# --- code-review round 2 (2026-07-26): regression coverage for the guards --
+# that were correct but unproven -- each of these is mutation-verified RED
+# against the specific guard it exists to catch (see task-5-report.md).
+
+
+def test_scope_chain_prefers_nearest_enclosing_over_first_in_document_decoy(tmp_path):
+    """Decoy: CfgVehicles.Base is declared FIRST in the document (so a flat
+    same-name match -- the exact heuristic that produced Task 4's 152 wrong
+    edges -- would pick it, being first in iteration/insertion order).
+    CfgWeapons.Gun : Base must resolve to the nearer CfgWeapons.Base, not the
+    decoy, per the innermost-outward lexical scope chain."""
+    st = Store(tmp_path / "db.sqlite")
+    _ingest(
+        st,
+        "class CfgVehicles { class Base { scope = 111; }; };"
+        "class CfgWeapons { class Base { scope = 222; }; class Gun : Base {}; };",
+        "vanilla", 0,
+    )
+    r = resolve_config(st, "CfgWeapons.Gun", "scope")
+    assert r["value"] == 222  # CfgWeapons.Base (nearest enclosing), never 111
+
+
+def test_delete_marker_does_not_shadow_the_real_ancestor(tmp_path):
+    """A `delete Base;` marker nested in CfgWeapons sits exactly where the
+    scope chain would otherwise stop (CfgWeapons.Base) -- an unguarded
+    lookup would resolve Gun's parent to that delete marker (no properties,
+    so `scope` would come back None) instead of continuing outward to the
+    real top-level Base."""
+    st = Store(tmp_path / "db.sqlite")
+    _ingest(
+        st,
+        "class Base { scope = 7; };"
+        "class CfgWeapons { delete Base; class Gun : Base {}; };",
+        "vanilla", 0,
+    )
+    r = resolve_config(st, "CfgWeapons.Gun", "scope")
+    assert r["value"] == 7  # the real top-level Base, not the delete marker
+
+
+def test_chain_sorts_by_load_order_not_insertion_order(tmp_path):
+    """modB (load_order=2) is inserted into the store FIRST and vanilla
+    (load_order=0) LAST -- insertion/node-id order is the exact opposite of
+    load-order. The fold must still be vanilla -> modA -> modB."""
+    st = Store(tmp_path / "db.sqlite")
+    _ingest(st, 'class Plot { attachments[] += {"c"}; };', "modB", 2)
+    _ingest(st, 'class Plot { attachments[] += {"b"}; };', "modA", 1)
+    _ingest(st, 'class Plot { attachments[] = {"a"}; };', "vanilla", 0)
+    r = resolve_config(st, "Plot", "attachments")
+    assert r["value"] == ["a", "b", "c"]
+    assert [c["source"] for c in r["chain"]] == ["vanilla", "modA", "modB"]
+
+
+def test_scalar_append_diagnostic_is_not_duplicated_on_repeat_queries(tmp_path):
+    """resolve_config is a read tool -- an MCP client calling it repeatedly
+    (e.g. polling) must not keep growing the diagnostics table with copies
+    of the same row."""
+    st = Store(tmp_path / "db.sqlite")
+    _ingest(st, "class Plot { scope = 1; };", "vanilla", 0)
+    _ingest(st, "class Plot { scope[] += {2}; };", "modA", 1)
+    for _ in range(5):
+        resolve_config(st, "Plot", "scope")
+    diags = [d for d in st.diagnostics() if d["kind"] == "config_fold_scalar_append"]
+    assert len(diags) == 1
+
+
+def test_parent_resolves_across_sources(tmp_path):
+    """vanilla declares CfgVehicles.Bag; a later mod's CfgVehicles.MyBag
+    extends it by bare name with no local Bag declaration of its own --
+    the cross-source half of the scope-chain fold, exercised nowhere else
+    in this file (every other fixture resolves within one document)."""
+    st = Store(tmp_path / "db.sqlite")
+    _ingest(st, "class CfgVehicles { class Bag { cargo = 10; }; };", "vanilla", 0)
+    _ingest(st, "class CfgVehicles { class MyBag : Bag {}; };", "modA", 1)
+    r = resolve_config(st, "CfgVehicles.MyBag", "cargo")
+    assert r["value"] == 10

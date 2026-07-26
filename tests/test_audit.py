@@ -111,9 +111,30 @@ def store_clobber(tmp_path):
 
 def test_audit_configs_flags_assign_clobbering_append(store_clobber):
     findings = audit_configs(store_clobber)
-    assert any(f["class"] == "Plot" and f["property"] == "attachments"
-               and f["source"] == "modB" and f["discarded_layers"] == 2
-               for f in findings)
+    hit = next((f for f in findings if f["class"] == "Plot" and f["property"] == "attachments"
+                and f["source"] == "modB" and f["discarded_layers"] == 2), None)
+    assert hit is not None
+    # code-review round 2: the headline case (an "=" discarding a "+=")
+    # gets its first-ever direct assertion here -- modA's "+=" is among the
+    # 2 discarded layers, and modB's value ["z"] differs from what vanilla+
+    # modA had accumulated (["x", "y"]).
+    assert hit["discards_append"] is True
+    assert hit["value_changed"] is True
+
+
+def test_audit_configs_labels_verbatim_redeclaration_as_not_changed(tmp_path):
+    """A mod re-declaring the exact same value another layer already set is
+    layer noise, not a clobber -- it must still be reported (the brief's
+    rule: every non-first "=" is a row) but labeled distinctly from a real
+    value change, and it never discards a "+=" since there isn't one here."""
+    st = Store(tmp_path / "verbatim.sqlite")
+    _ingest_config(st, "class Plot { scope = 2; };", "vanilla", 0)
+    _ingest_config(st, "class Plot { scope = 2; };", "modA", 1)
+    findings = audit_configs(st)
+    hit = next(f for f in findings if f["class"] == "Plot" and f["property"] == "scope")
+    assert hit["source"] == "modA"
+    assert hit["value_changed"] is False
+    assert hit["discards_append"] is False
 
 
 def test_audit_configs_ignores_pure_appends(store3):
