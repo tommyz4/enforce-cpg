@@ -191,7 +191,9 @@ _TOOL_SPECS: dict[str, tuple[str, dict]] = {
     "resolve_config": (
         "Resolve a config class+property (e.g. a cfgVehicles/cfgWeapons entry) to its effective "
         "runtime value by folding every source layer in load order — config's analogue of "
-        "resolve_method. Returns the fold chain and the final value.",
+        "resolve_method. Returns the fold chain, the final value, and class_found: false means "
+        "the class itself was never declared anywhere (likely a typo); true with an empty chain "
+        "means the class exists but this property is genuinely never set.",
         {
             "type": "object",
             "properties": {

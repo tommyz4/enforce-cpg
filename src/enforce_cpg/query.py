@@ -219,12 +219,19 @@ def resolve_config(store, cls, prop) -> dict:
     onto a non-list accumulator is a diagnostic, not a crash -- recorded via
     ``store.add_diagnostic`` and treated as replace).
 
-    Returns ``{"chain": [...], "value": ...}`` where each chain entry is
-    ``{order, source, load_order, op, value, file, line}``; unset ->
-    ``{"chain": [], "value": None}``.
+    Returns ``{"chain": [...], "value": ..., "class_found": bool}`` where each
+    chain entry is ``{order, source, load_order, op, value, file, line}``.
+    ``class_found`` is ``False`` only when ``cls`` itself is never declared by
+    any ``cfg_class`` node anywhere in the store -- this is what distinguishes
+    a typo'd/nonexistent class name from a real class whose property is
+    simply never set: both otherwise return the identical
+    ``{"chain": [], "value": None}`` shape, which previously left a caller
+    unable to tell "you misspelled the class" from "that property genuinely
+    isn't set anywhere".
     """
     from .resolve import cfg_ancestors
 
+    class_found = any(n.name == cls for n in store.nodes(kind="cfg_class"))
     scope = [cls] + cfg_ancestors(store, cls)  # distance 0 = cls itself
     candidates = []
     for dist, qual in enumerate(scope):
@@ -260,7 +267,7 @@ def resolve_config(store, cls, prop) -> dict:
         chain.append({"order": i, "source": n.source_name,
                       "load_order": n.attrs.get("load_order", 0),
                       "op": op, "value": v, "file": n.file, "line": n.span.start_line})
-    return {"chain": chain, "value": value}
+    return {"chain": chain, "value": value, "class_found": class_found}
 
 
 def audit_configs(store) -> list[dict]:

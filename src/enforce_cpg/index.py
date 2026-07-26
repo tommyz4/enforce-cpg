@@ -93,6 +93,22 @@ def build_index(cfg: Config, *, full: bool = True) -> dict:
         for d in config_diagnostics:
             st.add_diagnostic(d["file"], d["kind"], d["detail"])
 
+        # kind="sftp" sources (config-ingestion Task 7's [remote] extra) are
+        # never consulted by discover()/discover_configs() above -- neither
+        # function looks at Source.kind at all, so a configured sftp source
+        # silently contributes 0 files/configs and 0 diagnostics, with no
+        # signal that anything was ever expected from it. Record this
+        # honestly rather than pretending the source was indexed; doctor.py
+        # also warns on this directly from cfg.sources (not from this
+        # diagnostic), so the warning still fires even before a first index.
+        for s in cfg.sources:
+            if s.kind == "sftp":
+                st.add_diagnostic(
+                    str(s.path), "sftp_source_not_indexed",
+                    f"source '{s.name}' has kind=\"sftp\" -- sftp sources are not "
+                    "yet consumed by indexing (see README's [remote] extra section)."
+                )
+
         for e in entries:
             try:
                 src = e.path.read_bytes()
@@ -138,13 +154,17 @@ def build_index(cfg: Config, *, full: bool = True) -> dict:
             try:
                 ast = parse_config_entry(ce)
             except (pbo_mod.PboError, OSError, DerapError, CfgParseError) as ex:
-                st.add_diagnostic(str(ce.path), "config_parse_error", str(ex))
+                # file_key (not str(ce.path)) so a PBO-embedded entry's
+                # diagnostic carries its inner name (`pbo!inner`), not just
+                # the containing .pbo's path -- doctor's cfg_bin_skipped
+                # coverage keys off this suffix (see doctor.py's _config_counts).
+                st.add_diagnostic(file_key, "config_parse_error", str(ex))
                 n_config_failures += 1
                 continue
             try:
                 nodes, edges = extract_config(ce, ast)
             except Exception as ex:  # noqa: BLE001 — never crash the index
-                st.add_diagnostic(str(ce.path), "config_extract_error", str(ex))
+                st.add_diagnostic(file_key, "config_extract_error", str(ex))
                 n_config_failures += 1
                 continue
             # extract_config's edges are LOCAL indices into `nodes` (its
@@ -166,7 +186,7 @@ def build_index(cfg: Config, *, full: bool = True) -> dict:
                     # (or crashing) edge; record and skip just this edge, not
                     # the whole entry (its nodes are still good).
                     st.add_diagnostic(
-                        str(ce.path), "config_edge_error",
+                        file_key, "config_edge_error",
                         f"edge {edge.kind} (src={edge.src_id!r}, dst={edge.dst_id!r}) "
                         "references a local node index out of range for this entry's "
                         f"{len(nodes)} extracted node(s) — skipped")

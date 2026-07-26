@@ -117,6 +117,18 @@ def _project_bad_bin(tmp_path):
     return cfg_path
 
 
+def _project_bad_bin_inside_pbo(tmp_path, make_pbo):
+    src = tmp_path / "modC_src"
+    src.mkdir()
+    bad = bytearray((FIXTURES / "sample.bin").read_bytes())
+    bad[4] = 0xFE  # corrupt the rapified version field -> DerapError
+    (src / "mod.pbo").write_bytes(make_pbo([(b"config.bin", bytes(bad))]))
+    cfg_path = _write_single_source_cfg(tmp_path, src)
+    cfg = load_config(cfg_path)
+    build_index(cfg, full=True)
+    return cfg_path
+
+
 def test_reports_config_counts_per_source(tmp_path):
     cfg_path = _project_with_configs(tmp_path)
     rep = doctor.run(load_config(cfg_path))
@@ -134,10 +146,31 @@ def test_warns_when_source_has_scripts_but_no_configs(tmp_path):
 
 
 def test_reports_skipped_unsupported_config_bin(tmp_path):
+    """The loose-file direction of the F1 regression: file_key for a loose
+    config equals str(path), so this must keep working exactly as before."""
     cfg_path = _project_bad_bin(tmp_path)
     rep = doctor.run(load_config(cfg_path))
     s = next(s for s in rep["sources"] if s["name"] == "modC")
     assert s["cfg_bin_skipped"] == 1
+    assert any("rapified" in w.lower() or "config.bin" in w.lower() for w in rep["warnings"])
+
+
+def test_reports_skipped_unsupported_config_bin_inside_pbo(tmp_path, make_pbo):
+    """The PBO-embedded direction of the F1 regression (final review): before
+    the fix, index.py recorded this diagnostic with str(ce.path) -- the
+    containing .pbo's path, e.g. ".../mod.pbo" -- losing the inner entry
+    name entirely. doctor's cfg_bin_skipped test then checked whether THAT
+    (pre-'!') string ended in ".bin", which a .pbo path never does, so a
+    PBO-embedded unsupported config.bin was completely invisible: 0 skipped,
+    cfg_parse_rate=1.0, no warning -- indistinguishable from a clean source.
+    12 of 17 real-world configs in this project's own smoke corpus are
+    PBO-embedded, so this was the dominant real case, not an edge case."""
+    cfg_path = _project_bad_bin_inside_pbo(tmp_path, make_pbo)
+    rep = doctor.run(load_config(cfg_path))
+    s = next(s for s in rep["sources"] if s["name"] == "modC")
+    assert s["cfg_bin_skipped"] == 1
+    assert s["cfg_parse_ok"] == 0
+    assert s["cfg_parse_rate"] == 0.0  # not 1.0 -- the one attempted config failed
     assert any("rapified" in w.lower() or "config.bin" in w.lower() for w in rep["warnings"])
 
 
@@ -228,6 +261,31 @@ def test_doctor_pbo_warning_fires_on_partial_pbo_failure(tmp_path, make_pbo):
     s = next(s for s in rep["sources"] if s["name"] == "modC")
     assert s["pbos_opened"] == 1 and s["pbos_failed"] == 1  # partial failure, not total
     assert any("could not be opened" in w.lower() for w in rep["warnings"])
+
+
+def test_doctor_warns_on_unwired_sftp_source(tmp_path):
+    """F5 (final review): kind="sftp" sources aren't consulted by discovery
+    at all -- discover()/discover_configs() never look at Source.kind -- so
+    a configured sftp source silently contributes 0 files and 0 configs,
+    identical to a source that's simply empty. This must warn honestly, and
+    must fire even before the project has ever been indexed (like the
+    no-core warning above), since the gap is in cfg.sources itself, not in
+    anything the store recorded."""
+    db = tmp_path / "db.sqlite"
+    c = tmp_path / "c.toml"
+    c.write_text(f'''
+[project]
+name="mini"
+db_path="{db}"
+[[sources]]
+name="live-server"
+kind="sftp"
+path="/mpmissions"
+host="game.example.invalid"
+username="svc"
+''')
+    rep = doctor.run(load_config(c))
+    assert any("sftp" in w.lower() for w in rep["warnings"])
 
 
 def test_doctor_no_configs_warning_suppressed_before_first_index(tmp_path):

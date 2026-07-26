@@ -139,3 +139,34 @@ def test_audit_configs_labels_verbatim_redeclaration_as_not_changed(tmp_path):
 
 def test_audit_configs_ignores_pure_appends(store3):
     assert audit_configs(store3) == []
+
+
+# --- final review round (2026-07-26): id-vs-load_order sort guard, the twin
+# of resolve_config's test_chain_sorts_by_load_order_not_insertion_order ----
+
+
+def test_audit_configs_sorts_by_load_order_not_insertion_id(tmp_path):
+    """modB (load_order=2) is ingested FIRST -- so it gets the LOWEST node
+    ids -- and vanilla (load_order=0) is ingested LAST -- so it gets the
+    HIGHEST ids. Insertion/id order is the exact opposite of load order.
+    This is the same shape as test_audit_configs_flags_assign_clobbering_append
+    (vanilla "=", modA "+=", modB "="), just with insertion order reversed.
+
+    If audit_configs' stack sort ever collapsed to `n.id` alone (dropping
+    load_order from the sort key -- the config-ingestion Task 5 twin of a bug
+    already fixed once in resolve_config), the stack would be ordered
+    modB -> modA -> vanilla by id instead of vanilla -> modA -> modB by load
+    order, and this exact clobber (modB's "=" discarding modA's "+=") would
+    no longer be attributed to modB -- the real finding disappears."""
+    st = Store(tmp_path / "id_divergence.sqlite")
+    _ingest_config(st, 'class Plot { attachments[] = {"z"}; };', "modB", 2)
+    _ingest_config(st, 'class Plot { attachments[] += {"y"}; };', "modA", 1)
+    _ingest_config(st, 'class Plot { attachments[] = {"x"}; };', "vanilla", 0)
+
+    findings = audit_configs(st)
+    hit = next((f for f in findings if f["class"] == "Plot" and f["property"] == "attachments"
+                and f["source"] == "modB"), None)
+    assert hit is not None
+    assert hit["discarded_layers"] == 2
+    assert hit["discards_append"] is True
+    assert hit["value_changed"] is True

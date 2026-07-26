@@ -2,9 +2,9 @@
 
 _enforce-cpg — © 2026 tommyz4 — https://github.com/tommyz4/enforce-cpg (AAL)_
 
-Task 1 output: the native PBO entry-table layout and the `Cprs` bank
-compression scheme used by `src/enforce_cpg/pbo.py`, established **empirically
-against a real reference decompressor**, not guessed from public write-ups.
+The native PBO entry-table layout and the `Cprs` bank compression scheme
+used by `src/enforce_cpg/pbo.py`, established **empirically against a real
+reference decompressor**, not guessed from public write-ups.
 
 ## 1. Why this had to be established empirically
 
@@ -12,8 +12,8 @@ The task required grounding the `Cprs` decompressor against a genuine
 compressed entry. Two obstacles came up during discovery:
 
 - **No real-world `Cprs` entry exists on this machine.** Every PBO reachable
-  from this filesystem (858 real, successfully-parsed PBOs across
-  `~/mods_src`, `~/uploaded_mods`, `~/AURA/dist`, and a full `find /`
+  from this filesystem (858 real, successfully-parsed PBOs across several
+  local mod-source and Workshop-download directories, plus a full `find /`
   system-wide sweep) has `packing == 0` (stored) for every entry. Repacking
   test content with Mikero's `MakePbo.exe` (the only packer available, run
   under `wine`) also never produced a `Cprs` entry for any input tried
@@ -27,11 +27,11 @@ compressed entry. Two obstacles came up during discovery:
 
 ## 2. How the format was actually determined
 
-`~/.local/depbo/depbo-tools-0.10.02/` contains a **native Linux build** of
-Mikero's DePboTools (`bin/extractpbo` + `lib/libdepbo.so.0.10.02`), separate
-from the Windows-only `~/Mikero/DePboTools/bin/*.exe` set run under `wine`.
-`libdepbo.so` is an unstripped-enough ELF shared object exporting the
-relevant symbols directly:
+A **native Linux build** of Mikero's DePboTools (`extractpbo` +
+`libdepbo.so.0.10.02`) was used, separate from the Windows-only
+`ExtractPbo.exe` build run under `wine`. `libdepbo.so` is an
+unstripped-enough ELF shared object exporting the relevant symbols
+directly:
 
 ```
 $ nm -D libdepbo.so.0.10.02 | grep -i lzss
@@ -72,7 +72,7 @@ nobody re-treads them:
 
 ## 3. The confirmed format
 
-**Entry header** (unchanged from the brief): null-terminated name, then
+**Entry header**: null-terminated name, then
 `<5I>` = `packing, original_size, reserved, timestamp, data_size`. First
 empty-name entry = version/properties block (skip null-terminated key/value
 pairs to the next empty string); the *next* empty-name entry terminates the
@@ -136,9 +136,8 @@ throwaway LZSS encoder written to match the format in §3, producing a
 123-byte `Cprs` payload (LZSS tokens + 4-byte checksum). Both files were then
 verified byte-for-byte against **two independent real reference builds**:
 
-- `~/.local/depbo/depbo-tools-0.10.02/bin/extractpbo` (native Linux build,
-  DLL 10.02), and
-- `~/Mikero/DePboTools/bin/ExtractPbo.exe` (Windows build, DLL 9.98) under
+- `extractpbo` (Mikero's DePboTools, native Linux build, DLL 10.02), and
+- `ExtractPbo.exe` (Mikero's DePboTools, Windows build, DLL 9.98) under
   `wine`.
 
 Both decoded the hand-crafted PBO's entry back to the exact original 176
@@ -149,15 +148,14 @@ bytes with exit code 0 and no warnings. `tests/test_pbo.py`'s
 
 ---
 
-# Rapified `config.bin` format — Task 3
+# Rapified `config.bin` format
 
-Task 3's target: the rapified (`\0raP`) binary form a `.pbo` may ship a
-config in, read by `src/enforce_cpg/derap.py` into the exact same
+This section documents the rapified (`\0raP`) binary form a `.pbo` may ship
+a config in, read by `src/enforce_cpg/derap.py` into the exact same
 `ConfigClass`/`ConfigProperty` AST `cfgparse.parse_text` builds from the
 text form. As with `Cprs` above, nothing here was guessed: every field
 was pinned down by round-tripping small, hand-written `config.cpp` files
-through the real native Mikero toolchain
-(`~/.local/depbo/depbo-tools-0.10.02/bin/{rapify,derap}`, DLL 10.02) one
+through the real native Mikero toolchain (`rapify`/`derap`, DLL 10.02) one
 construct at a time and hex-diffing the outputs, then confirmed by
 feeding the same `.bin` back through the real `derap` and checking its
 text output matches the source exactly.
@@ -174,7 +172,7 @@ fixture, isolating exactly which bytes changed. Every candidate field
 layout was then validated by having a small Python prototype parse the
 `.bin` and having its output checked, class name and property value for
 value, against what `derap` itself reported when fed the same file. The
-same method (Task 1's) — disassembling `libdepbo.so` with `objdump` —
+same disassembly method used above — disassembling `libdepbo.so` with `objdump` —
 was kept in reserve for anything the black-box round-trip couldn't
 disambiguate, but wasn't needed: every field was pinned down by varying
 one input at a time (e.g. array element counts of 1, 2, 4, 0, 150, 200 to
@@ -219,19 +217,18 @@ at offset 4:
 - All hand-built fixtures, across every `rapify` engine-target flag
   (`+D` DayZ, `+A` Arma, `+O` OFP) — byte-for-byte identical output
   regardless of target.
-- A real `config.bin` extracted from a live DayZ addon
-  (`A6_Rifles_Modded.pbo`, 25798 bytes) — same header shape, version 0,
-  reserved field 8.
-- All 61 real `config.bin` entries pulled from 25 diverse PBOs for the
-  smoke test in the Task 3 report (AllIn addons, Steam Workshop vehicle
-  mods, AURA's own weapon/gear addons, `A6_Weapons` sound configs) —
+- A real `config.bin` extracted from a live DayZ mod's weapon-config PBO
+  (~25.8 KB) — same header shape, version 0, reserved field 8.
+- A broader smoke test: 61 real `config.bin` entries pulled from 25
+  diverse real-world DayZ mod PBOs (community gameplay addons, Steam
+  Workshop vehicle mods, and various weapon/gear/sound-config mods) —
   every one version 0.
 
 **`SUPPORTED_VERSIONS = {0}`** is the entire set this implementation
 understands; `parse_bin` raises `DerapError` on anything else. This
 project has no reference file at any other version to derive a layout
-from — the brief's warning about an "oldest revision" lacking the append
-kind refers to legacy OFP-era files this modern toolchain no longer even
+from. A known caveat about an "oldest revision" lacking the append kind
+refers to legacy OFP-era files this modern toolchain no longer even
 produces (every `-O` test still emitted version 0 in the modern format);
 no such file was available to examine, so no claim is made about what an
 older version's byte layout would be. An unrecognised version is a hard
@@ -240,8 +237,8 @@ error, never a guess.
 ## 4. Entry kinds
 
 Each entry inside a class body starts with a 1-byte kind marker,
-established by isolating exactly one construct per test fixture (see §1
-and the Task 3 report for the full fixture-by-fixture hex evidence):
+established by isolating exactly one construct per test fixture (see §1)
+and hex-diffing exactly which bytes changed for each construct:
 
 | kind | meaning                    | layout after the kind byte |
 |------|-----------------------------|-----------------------------|
@@ -295,8 +292,8 @@ class Base; class A: Base { arr[]+={1,2}; };
 ```
 → kind 5, `arr = [1, 2]`, and `derap` round-trips it as `arr[] += {1,2};`.
 
-This is why `tests/fixtures/sample.cpp`'s `+=` property (`Derived.items[]
-+= {"itemC"}`) inherits from `ExternalBase`, an extern forward
+This is why `tests/fixtures/sample.expected.cpp`'s `+=` property
+(`Derived.items[] += {"itemC"}`) inherits from `ExternalBase`, an extern forward
 declaration, not from a fully-defined same-file parent — that's the only
 shape that survives a rapify round-trip as kind 5 instead of being
 silently absorbed into a merged kind-2 array.
@@ -316,9 +313,9 @@ No int64/long type exists in this format — matches BI's own documented
 config semantics (float/int/string scalars only).
 
 **Enum table** (pointed to by the header's `enum_offset`): deliberately
-**not implemented**. Its only purpose (per
-`~/.local/depbo/depbo-tools-0.10.02/doc/depbo/enums.txt`) is letting
-`derap` print a symbolic name in place of the integer BI's compiler
+**not implemented**. Its only purpose (per Mikero's DePboTools
+documentation for the `enums` format) is letting `derap` print a symbolic
+name in place of the integer BI's compiler
 already substituted into the property value at rapify time — the stored
 property value is already the plain integer either way. DayZ mod configs
 (as opposed to the base game's `bin\config.bin`) essentially never define
@@ -326,7 +323,7 @@ enums, and since every class/property in this reader is reached via
 absolute file offsets rather than a single sequential pass, the enum
 table — which sits after every real class body — is simply never visited.
 
-## 6. Float precision: a real, format-inherent gotcha for Tasks 4–5
+## 6. Float precision: a real, format-inherent gotcha for config folding
 
 Rapified binary stores property floats as 32-bit IEEE-754. A source
 literal like `requiredVersion = 0.1;` — present in essentially every
@@ -341,9 +338,10 @@ isn't exactly representable in float32 (the overwhelming majority of
 non-trivial decimals). `weight = 1.5` in the committed fixture was
 deliberately chosen because 1.5 *is* exactly representable, so the
 equivalence test doesn't trip over this. Any consumer that needs to
-compare a binary-sourced float against a text-sourced one (Task 5's
-override folding, if a mod ever ships the same class from both a `.cpp`
-and a `.bin` source) should round to a tolerance, not compare for exact
-equality. See the Task 3 report for the full smoke-test evidence (every
-one of 8 investigated "AST mismatch" cases across 8 different real mods
-was this exact same `requiredVersion = 0.1` artifact, nothing structural).
+compare a binary-sourced float against a text-sourced one (this project's
+config override folding in `resolve.py`/`query.py`, if a mod ever ships
+the same class from both a `.cpp` and a `.bin` source) should round to a
+tolerance, not compare for exact equality. This was confirmed across 8
+independently investigated "AST mismatch" cases spanning 8 different real
+mods during development — every one was this same `requiredVersion = 0.1`
+artifact, nothing structural.

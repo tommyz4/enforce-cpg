@@ -102,7 +102,9 @@ def test_unresolvable_parent_is_left_unresolved_not_guessed(tmp_path):
     r = resolve_config(st, "Child", "scope")
     assert r["value"] == 5  # Child's own declaration still works
     r2 = resolve_config(st, "Child", "inherited_only_prop")
-    assert r2 == {"chain": [], "value": None}  # no phantom ancestor found
+    # class_found=True: Child is a real class, just missing this property --
+    # distinct from a typo'd class name (see test_class_found_* below).
+    assert r2 == {"chain": [], "value": None, "class_found": True}
 
 
 def test_delete_marker_is_not_treated_as_an_ordinary_class(tmp_path):
@@ -206,3 +208,23 @@ def test_parent_resolves_across_sources(tmp_path):
     _ingest(st, "class CfgVehicles { class MyBag : Bag {}; };", "modA", 1)
     r = resolve_config(st, "CfgVehicles.MyBag", "cargo")
     assert r["value"] == 10
+
+
+# --- final-review minor: class_found discriminates typo vs. unset property --
+
+
+def test_class_found_true_for_a_real_class_with_no_matching_property(store3):
+    """A genuinely-declared class whose queried property was never set
+    anywhere: chain/value look identical to the typo'd-class case below, but
+    class_found must say the class itself was real."""
+    r = resolve_config(store3, "Plot", "nosuchprop")
+    assert r == {"chain": [], "value": None, "class_found": True}
+
+
+def test_class_found_false_for_a_typo_d_class_name(store3):
+    """A class name that is declared NOWHERE in the store -- before this
+    fix, this returned the exact same {"chain": [], "value": None} as a real
+    class with an unset property, with no way for a caller to tell a typo
+    from a legitimately-unset value."""
+    r = resolve_config(store3, "PlotTypo", "attachments")
+    assert r == {"chain": [], "value": None, "class_found": False}

@@ -186,6 +186,26 @@ def test_build_index_incremental_reprocesses_configs_without_duplicating(tmp_pat
     assert len(a_nodes) == 1
 
 
+# --- final review round (2026-07-26): F5, kind="sftp" honesty --------------
+
+
+def test_build_index_records_diagnostic_for_unwired_sftp_source(tmp_path):
+    """discover()/discover_configs() never consult Source.kind at all -- an
+    sftp source silently yields 0 files/configs with no signal. build_index
+    must at least record that this source was never actually consulted, so
+    the diagnostics table (and hence doctor's report) isn't simply silent
+    about it."""
+    cfg = _cfg(tmp_path, [Source("live-server", "sftp", tmp_path / "nowhere", 0)])
+    stats = build_index(cfg, full=True)  # must not raise despite no local path existing
+    assert stats["files"] == 0
+    assert stats["configs"] == 0
+
+    st = Store(cfg.db_path)
+    diags = st.diagnostics()
+    assert any(d["kind"] == "sftp_source_not_indexed" and "live-server" in d["detail"]
+               for d in diags)
+
+
 # --- code-review round 2 (2026-07-26): defensive edge-remap guard ----------
 
 

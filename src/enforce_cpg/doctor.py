@@ -95,8 +95,17 @@ def _config_counts(sources, store) -> dict[str, dict]:
         if src_name is None:
             continue
         base = d["file"].split("!", 1)[0]
-        if d["kind"] == "config_parse_error" and base.lower().endswith(".bin"):
-            bin_skipped_files.setdefault(src_name, set()).add(base)
+        # The `.bin` suffix test must run on the POST-`!` portion (the inner
+        # entry name for a PBO-embedded config, e.g. "config.bin") -- the
+        # pre-`!` portion is the *container* .pbo's path, which never ends
+        # in ".bin". Mirrors the node-side cfg_bin count above
+        # (`f.split("!")[-1]`); getting this wrong makes a PBO-embedded
+        # unsupported-version config.bin invisible to doctor entirely (the
+        # identical loose-file case still worked, since there's no "!" to
+        # split on there).
+        inner = d["file"].split("!", 1)[-1]
+        if d["kind"] == "config_parse_error" and inner.lower().endswith(".bin"):
+            bin_skipped_files.setdefault(src_name, set()).add(d["file"])
         if d["kind"] == "pbo_error":
             pbo_failed_files.setdefault(src_name, set()).add(base)
 
@@ -131,6 +140,18 @@ def run(cfg: Config) -> dict:
             "will dangle at base classes. Extract the game's scripts.pbo and add "
             'a [[sources]] kind="core" entry (see docs/vanilla-extraction.md).'
         )
+
+    # kind="sftp" sources (the optional [remote] extra) are not consulted by
+    # discovery at all yet -- checked directly from cfg here (not from a
+    # diagnostic) so the warning fires even before the project has ever been
+    # indexed, exactly like the no-core warning above.
+    for s in cfg.sources:
+        if s.kind == "sftp":
+            report["warnings"].append(
+                f"Source '{s.name}': kind=\"sftp\" is not yet consumed by indexing — "
+                "it will contribute 0 files and 0 configs until sftp sources are "
+                "wired into discovery (see README's [remote] extra section)."
+            )
 
     for s in cfg.sources:
         entries = discover([s], cfg.exclude)

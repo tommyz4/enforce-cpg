@@ -493,7 +493,7 @@ def extract_config(entry, ast: list) -> tuple[list[Node], list[Edge]]:
         qual = _qualify(owner_qual, cls.name)
         node = Node(
             id=None,
-            kind="cfg_class",
+            kind=NT["cfg_class"],
             name=qual,
             owner=owner_qual,
             source_name=entry.source_name,
@@ -520,7 +520,7 @@ def extract_config(entry, ast: list) -> tuple[list[Node], list[Edge]]:
         for prop in cls.properties:
             pnode = Node(
                 id=None,
-                kind="cfg_property",
+                kind=NT["cfg_property"],
                 name=prop.name,
                 owner=qual,
                 source_name=entry.source_name,
