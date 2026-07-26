@@ -13,9 +13,84 @@ what we can't.
 Note: ``extract_file`` records ``entry.layer`` / ``entry.source_name`` on nodes
 but does NOT stamp a global ``load_order`` — that lives on ``Source`` and is
 applied by the ``index`` orchestrator (Task 8). Extraction stays config-free.
+
+## Config extraction (config-ingestion Task 4)
+
+:func:`extract_config` turns a parsed BI config document (a
+:class:`~enforce_cpg.cfgast.ConfigClass` list, as returned by
+:func:`~enforce_cpg.cfgparse.parse_text`, :func:`~enforce_cpg.derap.parse_bin`,
+or this module's own :func:`parse_config_entry`) into ``cfg_class`` /
+``cfg_property`` declaration nodes. Unlike ``extract_file``, it also returns
+edges directly, using the exact same UPPERCASE kind strings ``resolve.py``
+already uses for Enforce Script (``DECLARES``, and — for config specifically
+— ``INHERITS``; there is one ``nodes``/``edges`` table for the whole graph,
+so a config-only lowercase spelling would silently create a second edge
+kind meaning the same thing with no discriminator).
+
+A config class's ``DECLARES`` containment (its nested classes and
+properties) is fully knowable from a single parsed document — no
+cross-file resolution needed. Its ``INHERITS`` target is a different
+story: config's parent-class lookup follows the *lexical enclosing-scope
+chain* (innermost scope outward, then other documents in load order), which
+this pass deliberately does **not** attempt to replicate from a single
+document — an earlier version tried a flat same-document name match and it
+produced confidently-wrong cross-namespace edges on real vanilla content
+(e.g. resolving a `CfgWeapons` class's parent to an unrelated same-named
+class under `CfgVehicles`). Every ``INHERITS`` edge is therefore always
+``dst_id=None`` with ``attrs={"raw": parent_name}``, mirroring
+``resolve.py``'s ``EXTENDS`` convention for Enforce Script exactly. Folding
+that across sources in load order — the only place this can be done
+correctly — is entirely Task 5's job; this pass never guesses, not even
+within one file.
+
+**Edge id convention.** At the point ``extract_config`` runs, nothing has
+been inserted into the store yet, so no node has a real database id
+(``Node.id`` is ``None``, same as every node ``extract_file`` produces). Its
+returned edges' ``src_id``/``dst_id`` are therefore **local indices into the
+returned ``nodes`` list**, not database ids — e.g. an edge with
+``src_id=2`` refers to ``nodes[2]``. A caller that wants real ``Edge`` rows
+must insert ``nodes`` in order, remember the id ``store.add_node`` returns
+for each list position, and remap every edge's ``src_id``/``dst_id``
+through that position -> id mapping (``dst_id=None`` stays ``None``) before
+calling ``store.add_edge``.
+
+**Qualified names.** A config class's :attr:`~enforce_cpg.model.Node.name`
+is its dot-qualified path from the document root — e.g. a ``Car`` class
+nested inside ``CfgVehicles`` becomes ``"CfgVehicles.Car"``, distinguishing
+it from an unrelated top-level ``Car``. :attr:`~enforce_cpg.model.Node.owner`
+holds the *enclosing* class's qualified name (``""`` for a top-level
+class) — the same convention ``method_def``/``field`` nodes already use for
+their owning Enforce class. The original unqualified name is preserved
+verbatim in ``attrs["name"]`` (and ``attrs["parent"]``, for a class, is the
+parent's *unqualified* name exactly as written — config inheritance syntax
+never qualifies the parent). A ``delete Name;`` marker still becomes a
+``cfg_class`` node (``attrs["is_delete"] = True``, always parentless, no
+properties/children) rather than being dropped or treated as an ordinary
+class — fold semantics for it belong to Task 5, but its presence is always
+recorded faithfully here.
+
+``file`` on a config node is ``str(entry.path)`` for a loose file, or
+``f"{entry.pbo_path}!{entry.inner_name}"`` for a PBO-embedded config — the
+``!`` separator keeps entries from different PBOs (or different entries
+inside the same PBO) from colliding on the ``file`` key the ``files`` /
+``diagnostics`` tables index by.
+
+**Untrusted-content tolerance.** :func:`parse_config_entry` reads and
+parses a single ``ConfigEntry`` and raises ``PboError`` / ``OSError`` /
+:class:`~enforce_cpg.derap.DerapError` /
+:class:`~enforce_cpg.cfgparse.CfgParseError` on anything malformed — it
+never returns a partial AST or swallows the error itself. A caller walking
+several entries (real Workshop content, per Task 3's review) must catch all
+four **per entry** and continue, exactly like ``index.py`` already does
+around ``extract_file`` for ``*.c`` — see ``tests/test_extract.py``'s
+``test_indexing_loop_tolerates_corrupt_config_among_good_ones`` for the
+composed discover -> parse -> extract loop this is designed for.
 """
 
-from .model import Node, Span
+from . import pbo
+from .cfgparse import parse_text
+from .derap import is_rapified, parse_bin
+from .model import Edge, Node, Span
 from .nodetypes import NODE_TYPES
 from .parser import parse
 
@@ -331,3 +406,145 @@ def extract_file(src: bytes, entry) -> list[Node]:
         except Exception:  # noqa: BLE001, S112 — one bad subtree must not abort the walk
             continue
     return out
+
+
+# --- Config extraction (config-ingestion Task 4) ----------------------------
+
+
+def _config_file_str(entry) -> str:
+    """See the module docstring's "``file`` on a config node" section."""
+    if entry.inner_name:
+        return f"{entry.pbo_path}!{entry.inner_name}"
+    return str(entry.path)
+
+
+def read_config_bytes(entry) -> bytes:
+    """Read the raw bytes a discovered config ``ConfigEntry`` points at —
+    from disk for a loose file, or by pulling the single matching entry back
+    out of its PBO for a PBO-embedded one.
+
+    Raises :class:`~enforce_cpg.pbo.PboError` (archive changed or corrupt
+    since discovery) or ``OSError`` (unreadable loose file). Callers
+    indexing untrusted content must catch both per entry — see the module
+    docstring.
+    """
+    if entry.inner_name:
+        for name, data in pbo.iter_pbo(entry.pbo_path, lambda n: n == entry.inner_name):
+            return data
+        raise pbo.PboError(
+            f"{entry.inner_name!r} not found in {entry.pbo_path} "
+            "(archive changed since discovery?)"
+        )
+    return entry.path.read_bytes()
+
+
+def parse_config_entry(entry) -> list:
+    """Read + parse the config a ``ConfigEntry`` points at into its
+    :class:`~enforce_cpg.cfgast.ConfigClass` list, auto-detecting rapified
+    binary vs text from the actual bytes (``entry.kind`` is only a
+    filename hint from discovery — see ``discovery.py``'s module
+    docstring — so a mislabeled file still parses correctly here).
+
+    Raises :class:`~enforce_cpg.pbo.PboError`, ``OSError``,
+    :class:`~enforce_cpg.derap.DerapError`, or
+    :class:`~enforce_cpg.cfgparse.CfgParseError` on malformed input — never
+    returns a partial AST, and never swallows the error itself (that is the
+    caller's job, per entry, walking untrusted Workshop content — see the
+    module docstring).
+    """
+    data = read_config_bytes(entry)
+    if is_rapified(data):
+        return parse_bin(data)
+    return parse_text(data.decode("utf-8", "replace"))
+
+
+def _qualify(prefix: str, name: str) -> str:
+    return f"{prefix}.{name}" if prefix else name
+
+
+def extract_config(entry, ast: list) -> tuple[list[Node], list[Edge]]:
+    """Turn a parsed config document (``ast`` — a
+    :class:`~enforce_cpg.cfgast.ConfigClass` list, as returned by
+    :func:`parse_config_entry` / ``cfgparse.parse_text`` /
+    ``derap.parse_bin``) into ``cfg_class`` / ``cfg_property`` nodes plus
+    ``DECLARES`` / ``INHERITS`` edges. See the module docstring for the
+    qualified-name scheme and the local-index edge convention — edge
+    ``src_id``/``dst_id`` are positions in the returned ``nodes`` list, not
+    database ids.
+
+    Every ``INHERITS`` edge is unresolved on purpose (``dst_id=None``,
+    ``attrs={"raw": parent_name}``): config's class-name lookup follows the
+    *lexical enclosing-scope chain* (innermost scope outward, then other
+    documents in load order), which a single parsed document can't decide
+    correctly on its own — a flat same-document name match previously used
+    here produced confidently-wrong cross-namespace edges on real vanilla
+    content (e.g. resolving ``CfgWeapons.Gun : Base`` to an unrelated
+    ``CfgVehicles.Base``, see ``test_extract_config_inherits_never_resolves_
+    across_unrelated_namespaces``). Task 5's cross-source fold is the sole
+    authority for ``parent`` lookups, exactly mirroring how ``resolve.py``
+    resolves Enforce Script's ``EXTENDS`` edges only after every node from
+    every source is loaded.
+    """
+    nodes: list[Node] = []
+    edges: list[Edge] = []
+    file_str = _config_file_str(entry)
+
+    def visit(cls, owner_qual: str, owner_id: int | None) -> None:
+        qual = _qualify(owner_qual, cls.name)
+        node = Node(
+            id=None,
+            kind=NT["cfg_class"],
+            name=qual,
+            owner=owner_qual,
+            source_name=entry.source_name,
+            file=file_str,
+            span=Span(cls.line, 0, cls.line, 0),
+            attrs={
+                "name": cls.name,
+                "parent": cls.parent,
+                "is_extern": cls.is_extern,
+                "is_delete": cls.is_delete,
+                "source": entry.source_name,
+                "load_order": 0,
+                "file": file_str,
+                "line": cls.line,
+            },
+        )
+        local_id = len(nodes)
+        nodes.append(node)
+        if owner_id is not None:
+            edges.append(Edge(owner_id, local_id, "DECLARES", {}))
+        if cls.parent:
+            edges.append(Edge(local_id, None, "INHERITS", {"raw": cls.parent}))
+
+        for prop in cls.properties:
+            pnode = Node(
+                id=None,
+                kind=NT["cfg_property"],
+                name=prop.name,
+                owner=qual,
+                source_name=entry.source_name,
+                file=file_str,
+                span=Span(prop.line, 0, prop.line, 0),
+                attrs={
+                    "name": prop.name,
+                    "owner_class": qual,
+                    "op": prop.op,
+                    "value": prop.value,
+                    "source": entry.source_name,
+                    "load_order": 0,
+                    "file": file_str,
+                    "line": prop.line,
+                },
+            )
+            p_id = len(nodes)
+            nodes.append(pnode)
+            edges.append(Edge(local_id, p_id, "DECLARES", {}))
+
+        for child in cls.classes:
+            visit(child, qual, local_id)
+
+    for top in ast:
+        visit(top, "", None)
+
+    return nodes, edges
