@@ -37,22 +37,27 @@ Two more constructs turned up smoke-testing 726 real de-rapified
 ``config.cpp`` files under ``/home/tz/mods_src`` (see the Task 2 report
 for the exact command and per-file results):
 
-* **C-preprocessor directive lines** (every line whose first non-blank
-  character is ``#``, e.g. the ``#define _ARMA_`` that Mikero's
-  de-rapifier stamps into every decompiled file). This module recognises
-  and **skips** such a line verbatim (to its terminating, non-escaped
-  newline; backslash-continued directive lines are also skipped in full) --
-  it does **not** implement macro expansion or ``#include`` resolution.
-  That is a deliberate scope cut: expanding a macro or splicing another
-  file's text in is a distinct, file-system-aware feature with its own
-  correctness questions (relative-path resolution, recursive includes,
-  multi-file layering) that has no test coverage here and does not belong
-  bundled into a single-string text parser. A config that depends on an
-  expanded macro's *value* (as opposed to just tolerating a `#define`
-  line syntactically) will currently parse the raw, unexpanded token(s)
-  in that position -- this was not observed in the sampled corpus (every
-  hit was the harmless, argument-less ``#define _ARMA_`` marker) but is a
-  known gap for a future task to pick up if a real file needs it.
+* **C-preprocessor directive lines** (a line whose first non-blank
+  character is ``#`` -- anchored to column 0 modulo leading whitespace; a
+  mid-line ``#`` is not a directive and raises like any other unexpected
+  character). The only directive observed in the sampled corpus is the
+  argument-less ``#define _ARMA_`` marker Mikero's de-rapifier stamps into
+  every decompiled file, and that (and any other non-``#include``
+  directive) is **skipped verbatim** (to its terminating, non-escaped
+  newline; backslash-continued directive lines are also skipped in full).
+  ``#include`` is handled differently: it is **rejected** with
+  :class:`CfgParseError` rather than silently skipped, because unlike
+  ``#define`` a skipped ``#include`` silently discards whatever classes
+  the included file would have contributed -- exactly the "fails
+  silently" failure mode this project exists to eliminate. This module
+  does **not** implement macro expansion or ``#include`` resolution --
+  splicing another file's text in or substituting a macro's value is a
+  distinct, file-system-aware feature with its own correctness questions
+  (relative-path resolution, recursive includes, multi-file layering)
+  that has no test coverage here and does not belong bundled into a
+  single-string text parser. Loud-unsupported beats lossy-silent: a
+  config that actually needs ``#include`` gets a clear error naming the
+  line, not a quietly incomplete AST.
 
 Two escape/tolerance details, confirmed by the same smoke test plus
 documented BI config/SQF string syntax:
@@ -112,11 +117,20 @@ class _Token:
     line: int
 
 
+_DIRECTIVE_KEYWORD_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
 def _tokenize(text: str) -> list[_Token]:
     tokens: list[_Token] = []
     pos = 0
     line = 1
     n = len(text)
+    # True only while every character seen since the last newline (or the
+    # start of the file) has been whitespace -- i.e. we are positioned at
+    # what would be the "first non-blank character" of the current line,
+    # per the module docstring's definition of a directive line. Anything
+    # else (a comment, a token, ...) clears it for the rest of the line.
+    at_line_start = True
     while pos < n:
         ch = text[pos]
 
@@ -126,11 +140,13 @@ def _tokenize(text: str) -> list[_Token]:
         if ch == "\n":
             line += 1
             pos += 1
+            at_line_start = True
             continue
 
         if ch == "/" and pos + 1 < n and text[pos + 1] == "/":
             end = text.find("\n", pos)
             pos = n if end == -1 else end
+            at_line_start = False
             continue
 
         if ch == "/" and pos + 1 < n and text[pos + 1] == "*":
@@ -140,21 +156,37 @@ def _tokenize(text: str) -> list[_Token]:
                 raise CfgParseError("unterminated block comment", start_line)
             line += text.count("\n", pos, end)
             pos = end + 2
+            at_line_start = False
             continue
 
-        if ch == "#":
-            # C-preprocessor directive line (e.g. Mikero de-rapifier's
-            # `#define _ARMA_` marker). Skipped verbatim -- no macro
-            # expansion or #include resolution; see the module docstring.
+        if ch == "#" and at_line_start:
+            # C-preprocessor directive line, anchored to column 0 (modulo
+            # leading whitespace) per the module docstring. `#include` is
+            # rejected loudly -- see the module docstring for why silently
+            # dropping it would be worse than not supporting it. Any other
+            # directive (observed: Mikero de-rapifier's `#define _ARMA_`
+            # marker) is skipped verbatim.
+            directive_line = line
+            j = pos + 1
+            while j < n and text[j] in " \t":
+                j += 1
+            m = _DIRECTIVE_KEYWORD_RE.match(text, j)
+            keyword = m.group(0) if m else ""
+            if keyword == "include":
+                raise CfgParseError(
+                    "#include is not supported (no macro/#include resolution "
+                    "in this parser -- see module docstring)",
+                    directive_line,
+                )
             while True:
                 end = text.find("\n", pos)
                 if end == -1:
                     pos = n
                     break
-                j = end - 1
-                while j >= pos and text[j] in " \t\r":
-                    j -= 1
-                if j >= pos and text[j] == "\\":
+                k = end - 1
+                while k >= pos and text[k] in " \t\r":
+                    k -= 1
+                if k >= pos and text[k] == "\\":
                     # backslash-continued directive: this newline is part
                     # of the directive, keep scanning from the next line
                     line += 1
@@ -162,6 +194,7 @@ def _tokenize(text: str) -> list[_Token]:
                     continue
                 pos = end  # leave the newline for the main loop to count
                 break
+            at_line_start = False
             continue
 
         if ch == '"':
@@ -185,6 +218,7 @@ def _tokenize(text: str) -> list[_Token]:
                 pos += 1
             value = "".join(chars)
             tokens.append(_Token("string", value, value, start_line))
+            at_line_start = False
             continue
 
         if ch.isalpha() or ch == "_":
@@ -193,6 +227,7 @@ def _tokenize(text: str) -> list[_Token]:
             ident = m.group(0)
             tokens.append(_Token("ident", ident, ident, line))
             pos = m.end()
+            at_line_start = False
             continue
 
         looks_numeric = ch.isdigit() or (
@@ -203,22 +238,26 @@ def _tokenize(text: str) -> list[_Token]:
             if m is not None:
                 tokens.append(_Token("float", m.group(0), float(m.group(0)), line))
                 pos = m.end()
+                at_line_start = False
                 continue
             m = _INT_RE.match(text, pos)
             if m is not None:
                 tokens.append(_Token("int", m.group(0), int(m.group(0)), line))
                 pos = m.end()
+                at_line_start = False
                 continue
             raise CfgParseError(f"malformed number near {text[pos:pos + 10]!r}", line)
 
         if text[pos:pos + 2] == "+=":
             tokens.append(_Token("punct", "+=", None, line))
             pos += 2
+            at_line_start = False
             continue
 
         if ch in _SINGLE_PUNCT:
             tokens.append(_Token("punct", ch, None, line))
             pos += 1
+            at_line_start = False
             continue
 
         raise CfgParseError(f"unexpected character {ch!r}", line)

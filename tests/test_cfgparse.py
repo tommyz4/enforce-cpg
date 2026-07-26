@@ -65,10 +65,10 @@ def test_nested_array_value():
 def test_escaped_quote_in_string():
     # Arma/DayZ config.cpp uses a doubled double-quote ("") as the escape
     # for a literal quote inside a string -- there is no backslash escaping.
-    # Verified against real de-rapified config.cpp files under
-    # /home/tz/mods_src (e.g. displayName = "Mi-8""MT""V";" style tokens
-    # appear in vanilla-derived configs) and against BI community wiki
-    # documentation of the Rapify/CfgConvert text format.
+    # This is implemented per BI's documented config/SQF string format;
+    # it was NOT observed in the local /home/tz/mods_src corpus (only bare
+    # "" empty-string literals turned up there, not a mid-string escape) --
+    # unverified against a real file, documented behavior only.
     top = cfgparse.parse_text('class A { text = "he said ""hi"" today"; };')
     a = _by_name(top, "A")
     assert _by_name(a.properties, "text").value == 'he said "hi" today'
@@ -110,3 +110,21 @@ def test_preprocessor_directive_line_skipped():
 def test_double_comma_in_array_still_raises():
     with pytest.raises(CfgParseError):
         cfgparse.parse_text('class A { attachments[] = {"x",,"y"}; };')
+
+
+def test_include_directive_raises_loudly_instead_of_dropping_classes():
+    # A skipped #define is harmless (it defines nothing this parser reads),
+    # but a skipped #include would silently discard whatever classes the
+    # included file contributes -- exactly the silent-failure mode this
+    # project exists to eliminate. So #include must raise, not vanish.
+    with pytest.raises(CfgParseError) as exc_info:
+        cfgparse.parse_text('#include "other.hpp"\nclass A { v = 1; };')
+    assert exc_info.value.line == 1
+
+
+def test_hash_not_anchored_to_line_start_is_unexpected_character():
+    # The module docstring defines a directive as "first non-blank
+    # character is #" -- a '#' appearing after real content on the same
+    # line is not a directive and must not be silently swallowed either.
+    with pytest.raises(CfgParseError):
+        cfgparse.parse_text('class A { v = 1; }; # not a directive\nclass B; ')

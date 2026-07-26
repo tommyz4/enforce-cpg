@@ -12,6 +12,14 @@ The single most load-bearing field here is :attr:`ConfigProperty.op`: it is
 the literal token spelling (``"="`` or ``"+="``), never normalised away or
 collapsed to a bool, because Task 5 folds overrides by branching on exactly
 this string (``=`` replaces a parent's array value, ``+=`` appends to it).
+
+``line`` on both dataclasses is deliberately excluded from equality
+comparison (``compare=False``): a rapified *binary* config carries no
+source line numbers, so Task 3's binary reader records a placeholder
+there, and Task 3's equivalence test (an AST built from text must equal
+the AST built from the equivalent rapified binary) needs plain ``==`` to
+ignore that field rather than requiring every call site to strip it out
+by hand first.
 """
 
 from __future__ import annotations
@@ -35,7 +43,7 @@ class ConfigProperty:
     name: str
     op: str
     value: object
-    line: int
+    line: int = field(default=0, compare=False)
 
 
 @dataclass
@@ -46,7 +54,7 @@ class ConfigClass:
 
     name: str
     parent: str | None
-    line: int
+    line: int = field(default=0, compare=False)
     properties: list[ConfigProperty] = field(default_factory=list)
     classes: list["ConfigClass"] = field(default_factory=list)
     is_extern: bool = False
