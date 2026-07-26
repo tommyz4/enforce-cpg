@@ -95,7 +95,7 @@ def _parse_table(buf: bytes, base_offset: int) -> tuple[list[PboEntry], int]:
         packing, original_size, _reserved, _timestamp, data_size = _ENTRY_FIELDS.unpack_from(buf, pos)
         pos += _ENTRY_FIELDS.size
         if name == "":
-            if not seen_props_block:
+            if not seen_props_block and packing == _VERS_MAGIC:
                 seen_props_block = True
                 pos = _skip_property_list(buf, pos)
                 continue
@@ -152,7 +152,14 @@ def decompress(data: bytes, original_size: int) -> bytes:
     uint32 checksum of the decompressed bytes. The reference decompressor
     accepts either an unsigned-byte-sum or a signed-byte-sum checksum, so
     this does too.
+
+    Scope limit: back-reference distances are a 12-bit field (max 4095);
+    only verified against a real reference for outputs well under that
+    range. See docs/rapified-notes.md #3 for the derivation and this
+    caveat in full.
     """
+    if original_size < 0:
+        raise PboError(f"Cprs stream: negative original_size {original_size}")
     if original_size == 0:
         return b""
 

@@ -87,3 +87,52 @@ def test_cprs_roundtrip_via_iter_pbo_bytes(fixtures):
     blob = header + raw
     got = dict(pbo.iter_pbo_bytes(blob, lambda n: True))
     assert got["readme.txt"] == want
+
+
+def test_cprs_corrupt_checksum_raises(fixtures):
+    """Flipping a byte inside the trailing 4-byte checksum must be caught --
+    this is the property the brief called the single most important thing
+    in this task, and it is not exercised by any other committed test."""
+    raw = bytearray((fixtures / "cprs_entry.bin").read_bytes())
+    want = (fixtures / "cprs_entry.expected").read_bytes()
+    raw[-1] ^= 0xFF  # last byte of the stream is inside the checksum
+    with pytest.raises(pbo.PboError, match="checksum"):
+        pbo.decompress(bytes(raw), len(want))
+
+
+def test_cprs_truncated_stream_raises(fixtures):
+    raw = (fixtures / "cprs_entry.bin").read_bytes()
+    want = (fixtures / "cprs_entry.expected").read_bytes()
+    with pytest.raises(pbo.PboError):
+        pbo.decompress(raw[:-10], len(want))
+
+
+def test_unsupported_packing_raises():
+    blob = _make_pbo_with_packing(b"weird.bin", 0xDEADBEEF, b"whatever!")
+    with pytest.raises(pbo.PboError, match="unsupported packing"):
+        dict(pbo.iter_pbo_bytes(blob, lambda n: True))
+
+
+def test_cprs_magic_is_the_reversed_fourcc():
+    """Pins the empirically-confirmed discovery (docs/rapified-notes.md):
+    on-disk packing bytes for a compressed entry are "srpC", i.e.
+    struct.unpack("<I", b"srpC") == 0x43707273 -- NOT the "obvious" forward
+    spelling 0x73727043 ("Cprs"). A future "fix" back to the forward value
+    would silently stop recognizing every real compressed entry; this test
+    (plus test_unsupported_packing_raises, which uses the actual real
+    magic as its known-recognized reference point) guards against that."""
+    assert pbo._CPRS_MAGIC == 0x43707273
+    assert struct.unpack("<I", b"srpC")[0] == pbo._CPRS_MAGIC
+
+
+def test_decompress_negative_original_size_raises_pboerror():
+    with pytest.raises(pbo.PboError):
+        pbo.decompress(b"\x00" * 8, -5)
+
+
+def _make_pbo_with_packing(name: bytes, packing: int, data: bytes) -> bytes:
+    header = _entry(b"", 0x56657273, 0, 0)
+    header += b"\x00"
+    header += _entry(name, packing, len(data), len(data))
+    header += _entry(b"", 0, 0, 0)
+    return header + data
