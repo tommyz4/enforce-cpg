@@ -206,6 +206,88 @@ def audit_overrides(store) -> list[dict]:
     return out
 
 
+def resolve_config(store, cls, prop) -> dict:
+    """Fold every layer of ``cls::prop`` (``cls``'s own declarations plus its
+    resolved config ancestors' -- see ``resolve.cfg_ancestors``) into the
+    effective runtime value, config's analogue of ``resolve_method``.
+
+    Contributing ``cfg_property`` nodes are gathered from ``cls`` and every
+    ancestor, then folded in ``load_order`` order; within the same
+    ``load_order``, ``cls``'s own declaration is folded *after* (so it takes
+    precedence over) an inherited one at that same load order. ``"="``
+    replaces the accumulator outright; ``"+="`` extends it (folding ``"+="``
+    onto a non-list accumulator is a diagnostic, not a crash -- recorded via
+    ``store.add_diagnostic`` and treated as replace).
+
+    Returns ``{"chain": [...], "value": ...}`` where each chain entry is
+    ``{order, source, load_order, op, value, file, line}``; unset ->
+    ``{"chain": [], "value": None}``.
+    """
+    from .resolve import cfg_ancestors
+
+    scope = [cls] + cfg_ancestors(store, cls)  # distance 0 = cls itself
+    candidates = []
+    for dist, qual in enumerate(scope):
+        for n in store.nodes(kind="cfg_property", name=prop, owner=qual):
+            candidates.append((dist, n))
+    # load_order ascending; at a tie, farther ancestors first, cls's own
+    # declarations last (own "takes precedence" -- folded after, so it can
+    # override/extend whatever the inherited layer contributed at that tier).
+    candidates.sort(key=lambda t: (t[1].attrs.get("load_order", 0), -t[0], t[1].id))
+
+    chain = []
+    value = None
+    for i, (_dist, n) in enumerate(candidates):
+        op = n.attrs.get("op")
+        v = n.attrs.get("value")
+        if op == "+=":
+            if isinstance(value, list):
+                value = value + (v if isinstance(v, list) else [v])
+            elif value is None:
+                value = v if isinstance(v, list) else [v]
+            else:
+                store.add_diagnostic(
+                    n.file, "config_fold_scalar_append",
+                    f"{cls}.{prop}: '+=' applied to a non-list prior value "
+                    f"(source={n.source_name}, line={n.span.start_line})")
+                value = v
+        else:  # "="
+            value = v
+        chain.append({"order": i, "source": n.source_name,
+                      "load_order": n.attrs.get("load_order", 0),
+                      "op": op, "value": v, "file": n.file, "line": n.span.start_line})
+    return {"chain": chain, "value": value}
+
+
+def audit_configs(store) -> list[dict]:
+    """Corpus-wide config clobber audit, the config analogue of
+    ``audit_overrides``: every place a later layer's ``"="`` silently
+    discards one or more earlier layers (typically a ``"+="`` array another
+    mod built up) of the *same* class's own property -- inheritance is not
+    folded in here, mirroring ``audit_overrides``'s exact-``(owner, name)``
+    grouping. Each row: ``{class, property, source, file, line,
+    discarded_layers}``.
+    """
+    groups: dict = {}
+    for n in store.nodes(kind="cfg_property"):
+        groups.setdefault((n.owner, n.name), []).append(n)
+    out = []
+    for (owner, name), props in groups.items():
+        if len(props) < 2:
+            continue
+        stack = sorted(props, key=lambda n: (n.attrs.get("load_order", 0), n.id))
+        for i, n in enumerate(stack):
+            if i == 0:
+                continue
+            if n.attrs.get("op") == "=":
+                out.append({
+                    "class": owner, "property": name, "source": n.source_name,
+                    "file": n.file, "line": n.span.start_line,
+                    "discarded_layers": i,
+                })
+    return out
+
+
 def mod_surface(store, source) -> list[dict]:
     """Every method a given ``source`` overrides that is also defined by another
     source (issue #7) — the mod's footprint on the shared class hierarchy. Each

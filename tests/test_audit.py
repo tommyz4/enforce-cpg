@@ -3,9 +3,13 @@
 import json
 from pathlib import Path
 
-from enforce_cpg import mcp_server, query
+import pytest
+
+from enforce_cpg import cfgparse, mcp_server, query
 from enforce_cpg.config import load_config
+from enforce_cpg.extract import extract_config
 from enforce_cpg.index import build_index
+from enforce_cpg.query import audit_configs
 from enforce_cpg.store import Store
 
 FIX = Path(__file__).parent / "fixtures" / "mini"
@@ -66,3 +70,51 @@ def test_audit_tools_via_dispatcher(tmp_path):
     assert any(a["source"] == "modB" for a in audit)
     surf = json.loads(disp.call("mod_surface", {"source": "modA"}))
     assert any(s["class"] == "Animal" for s in surf)
+
+
+# --- audit_configs (config-ingestion Task 5) --------------------------------
+
+
+class _FakeConfigEntry:
+    def __init__(self, source_name):
+        self.source_name = source_name
+        self.path = Path(f"{source_name}/config.cpp")
+        self.pbo_path = None
+        self.inner_name = None
+
+
+def _ingest_config(store, text, source_name, load_order):
+    ast = cfgparse.parse_text(text)
+    nodes, _edges = extract_config(_FakeConfigEntry(source_name), ast)
+    for n in nodes:
+        n.attrs["load_order"] = load_order
+        store.add_node(n)
+
+
+@pytest.fixture
+def store3(tmp_path):
+    st = Store(tmp_path / "store3.sqlite")
+    _ingest_config(st, 'class Plot { attachments[] = {"a"}; };', "vanilla", 0)
+    _ingest_config(st, 'class Plot { attachments[] += {"b"}; };', "modA", 1)
+    _ingest_config(st, 'class Plot { attachments[] += {"c"}; };', "modB", 2)
+    return st
+
+
+@pytest.fixture
+def store_clobber(tmp_path):
+    st = Store(tmp_path / "store_clobber.sqlite")
+    _ingest_config(st, 'class Plot { attachments[] = {"x"}; };', "vanilla", 0)
+    _ingest_config(st, 'class Plot { attachments[] += {"y"}; };', "modA", 1)
+    _ingest_config(st, 'class Plot { attachments[] = {"z"}; };', "modB", 2)
+    return st
+
+
+def test_audit_configs_flags_assign_clobbering_append(store_clobber):
+    findings = audit_configs(store_clobber)
+    assert any(f["class"] == "Plot" and f["property"] == "attachments"
+               and f["source"] == "modB" and f["discarded_layers"] == 2
+               for f in findings)
+
+
+def test_audit_configs_ignores_pure_appends(store3):
+    assert audit_configs(store3) == []

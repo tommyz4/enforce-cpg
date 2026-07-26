@@ -206,3 +206,96 @@ def resolve_all(store, cfg) -> None:
                 store.add_edge(Edge(cur.id, prev.id, "OVERRIDES", {}))
                 if bool(cur.attrs.get("calls_super", False)):
                     store.add_edge(Edge(cur.id, prev.id, "SUPER_CALL", {}))
+
+
+# --- Config inheritance resolution (config-ingestion Task 5) ---------------
+#
+# ``extract_config`` (Task 4) deliberately leaves every ``INHERITS`` edge
+# unresolved (``dst_id=None``, ``attrs={"raw": parent_name}``): a config
+# class's parent-name lookup follows the *lexical enclosing-scope chain*
+# (innermost scope outward), which a single parsed document cannot decide on
+# its own -- a flat same-document ``{simple_name: id}`` map produced 152
+# confidently-wrong cross-namespace edges on real vanilla content (see
+# ``extract.py``'s module docstring and
+# ``test_extract_config_inherits_never_resolves_across_unrelated_namespaces``).
+#
+# The functions below are the promised "cross-source fold": they resolve a
+# config class's parent purely by reading ``cfg_class`` node attrs (never the
+# raw ``INHERITS`` edges, which stay unresolved on disk) against the full set
+# of ``cfg_class`` nodes currently in the store -- i.e. every source, already
+# merged. This mirrors the rest of this module's house style (``resolve_method``
+# / ``audit_overrides`` also recompute purely from node attrs on every call,
+# never from precomputed edges) so ``query.resolve_config`` /
+# ``query.audit_configs`` work correctly whether or not ``resolve_all`` has
+# ever run over a store containing config nodes.
+#
+# Scope-chain algorithm: a parent named ``Base`` referenced from a class
+# whose own qualified name is ``CfgWeapons.Gun`` is looked up innermost-first:
+# ``CfgWeapons.Gun.Base``, then ``CfgWeapons.Base``, then top-level ``Base``.
+# The first candidate that names an actual (non-``is_delete``) declared class
+# wins. A parent that resolves to no candidate at all is left unresolved
+# (``None``) -- never guessed via a flat name match.
+
+
+def _inherits_candidates(qual: str, parent_raw: str) -> list:
+    """Innermost-outward lexical scope-chain candidates for resolving
+    ``parent_raw`` as referenced from the config class whose own qualified
+    name is ``qual`` (e.g. ``"CfgWeapons.Gun"``). Nearest enclosing scope
+    first, top-level (bare ``parent_raw``) last."""
+    parts = qual.split(".") if qual else []
+    out = []
+    for i in range(len(parts), -1, -1):
+        prefix = ".".join(parts[:i])
+        out.append(f"{prefix}.{parent_raw}" if prefix else parent_raw)
+    return out
+
+
+def _cfg_class_index(store) -> dict:
+    """``{qualified_name: [cfg_class nodes]}`` over every source currently in
+    the store -- multiple entries per name are normal (a class reopened by
+    several mods to add properties without repeating ``: Parent``)."""
+    idx: dict = {}
+    for n in store.nodes(kind="cfg_class"):
+        idx.setdefault(n.name, []).append(n)
+    return idx
+
+
+def _resolve_cfg_parent(qual: str, by_qual: dict):
+    """Resolve the config parent of the class ``qual`` to a fully-qualified
+    ancestor name, or ``None`` if ``qual`` declares no parent anywhere, or if
+    the parent it declares cannot be resolved to any actually-declared class
+    (never guessed -- see module note above).
+
+    When multiple sources declare ``qual`` with different explicit parents
+    (a mod re-declaring ``class X : NewBase`` to change ``X``'s parent
+    outright), the highest-``load_order`` declaration wins, mirroring how a
+    later-loaded mod is authoritative elsewhere in this codebase.
+    """
+    declared = [n for n in by_qual.get(qual, ()) if n.attrs.get("parent")]
+    if not declared:
+        return None
+    declared.sort(key=lambda n: (n.attrs.get("load_order", 0), n.id))
+    raw = declared[-1].attrs.get("parent")
+    for cand in _inherits_candidates(qual, raw):
+        if any(not n.attrs.get("is_delete") for n in by_qual.get(cand, ())):
+            return cand
+    return None
+
+
+def cfg_ancestors(store, cls: str, by_qual: dict | None = None) -> list:
+    """Resolved ancestor chain of the config class ``cls`` (its own
+    qualified name), nearest ancestor first. Cycle-safe; stops (without
+    guessing) the moment a parent can't be resolved. ``by_qual``
+    (``_cfg_class_index``) can be precomputed by a caller resolving many
+    classes to avoid rebuilding it per call."""
+    if by_qual is None:
+        by_qual = _cfg_class_index(store)
+    out, cur, seen = [], cls, set()
+    while True:
+        seen.add(cur)
+        nxt = _resolve_cfg_parent(cur, by_qual)
+        if nxt is None or nxt in seen:
+            break
+        out.append(nxt)
+        cur = nxt
+    return out
