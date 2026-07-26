@@ -1,6 +1,6 @@
 [project]
 name = "enforce-cpg"
-version = "0.2.1"
+version = "0.3.0"
 description = "Code Property Graph MCP server for DayZ Enforce Script"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -20,6 +20,9 @@ dependencies = [
     "mcp>=1.2",
     "tree-sitter-enforce>=0.4",
 ]
+
+[project.optional-dependencies]
+remote = ["paramiko>=3"]
 
 [project.urls]
 Homepage = "https://github.com/tommyz4/enforce-cpg"

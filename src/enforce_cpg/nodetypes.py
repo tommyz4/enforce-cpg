@@ -47,4 +47,10 @@ NODE_TYPES: dict[str, str | list[str]] = {
     "params": "formal_parameters",
     # Method/field modifier keywords we surface in attrs["modifiers"]
     "modifiers": ["override", "static", "proto", "private", "protected", "const", "ref", "autoptr", "native", "event", "external", "local", "sealed"],
+    # BI config (config.cpp / config.bin) declaration node kinds -- see
+    # extract.py's extract_config (config-ingestion Task 4). Not tree-sitter
+    # grammar node types like everything above; listed here anyway so all
+    # graph node-kind strings live in one place.
+    "cfg_class": "cfg_class",
+    "cfg_property": "cfg_property",
 }
