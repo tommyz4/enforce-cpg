@@ -21,6 +21,9 @@ dependencies = [
     "tree-sitter-enforce>=0.4",
 ]
 
+[project.optional-dependencies]
+remote = ["paramiko>=3"]
+
 [project.urls]
 Homepage = "https://github.com/tommyz4/enforce-cpg"
 Repository = "https://github.com/tommyz4/enforce-cpg"
