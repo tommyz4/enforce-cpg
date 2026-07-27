@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 
 from . import ATTRIBUTION, __version__, query
@@ -11,37 +12,42 @@ from .store import Store
 
 
 def main(argv=None) -> int:
+    # Match the MCP server (mcp_server.py): honor ENFORCE_CPG_CONFIG, falling back to the
+    # cwd-relative default. Keeps `enforce-cpg reindex` and the MCP pointed at the SAME
+    # config instead of silently diverging when run outside the project directory. An
+    # explicit `--config` still overrides.
+    default_config = os.environ.get("ENFORCE_CPG_CONFIG", "enforce-cpg.toml")
     p = argparse.ArgumentParser(prog="enforce-cpg")
     p.add_argument("--version", action="store_true")
     sub = p.add_subparsers(dest="cmd")
 
     pi = sub.add_parser("index")
-    pi.add_argument("--config", default="enforce-cpg.toml")
+    pi.add_argument("--config", default=default_config)
     pi.add_argument("--full", action="store_true")
 
     pr = sub.add_parser("reindex")
-    pr.add_argument("--config", default="enforce-cpg.toml")
+    pr.add_argument("--config", default=default_config)
     pr.add_argument("--full", action="store_true")
 
     pf = sub.add_parser("find-symbol")
     pf.add_argument("name")
     pf.add_argument("--kind")
-    pf.add_argument("--config", default="enforce-cpg.toml")
+    pf.add_argument("--config", default=default_config)
 
     po = sub.add_parser("overview")
     po.add_argument("--file")
     po.add_argument("--class", dest="cls")
-    po.add_argument("--config", default="enforce-cpg.toml")
+    po.add_argument("--config", default=default_config)
 
     pa = sub.add_parser("audit")
-    pa.add_argument("--config", default="enforce-cpg.toml")
+    pa.add_argument("--config", default=default_config)
 
     pm = sub.add_parser("mod-surface")
     pm.add_argument("--source", required=True)
-    pm.add_argument("--config", default="enforce-cpg.toml")
+    pm.add_argument("--config", default=default_config)
 
     pd = sub.add_parser("doctor")
-    pd.add_argument("--config", default="enforce-cpg.toml")
+    pd.add_argument("--config", default=default_config)
     pd.add_argument("--json", action="store_true", help="Emit the raw report as JSON.")
 
     pin = sub.add_parser("ingest")
@@ -49,7 +55,7 @@ def main(argv=None) -> int:
     pin.add_argument("--name", required=True)
     pin.add_argument("--kind", choices=["core", "mod"], required=True)
     pin.add_argument("--after", help="Insert after this existing source (load order).")
-    pin.add_argument("--config", default="enforce-cpg.toml")
+    pin.add_argument("--config", default=default_config)
 
     args = p.parse_args(argv)
     if args.version:
