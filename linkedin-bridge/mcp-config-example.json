@@ -1,0 +1,17 @@
+{
+  "//": "Copy the 'linkedin-bridge' block into your MCP client config.",
+  "//claude-code": "~/.claude.json (per-project 'mcpServers') or run: claude mcp add",
+  "//claude-desktop": "claude_desktop_config.json -> 'mcpServers'",
+  "mcpServers": {
+    "linkedin-bridge": {
+      "command": "node",
+      "args": ["/absolute/path/to/enforce-cpg/linkedin-bridge/bridge/server.js"],
+      "env": {
+        "LI_BRIDGE_PORT": "8731",
+        "LI_BRIDGE_TOKEN": "",
+        "LI_READS_PER_HOUR": "45",
+        "LI_WRITES_PER_DAY": "15"
+      }
+    }
+  }
+}

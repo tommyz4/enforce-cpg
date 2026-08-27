@@ -1,0 +1,21 @@
+{
+  "name": "linkedin-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local MCP bridge that relays throttled commands to a LinkedIn browser extension and returns the results to an MCP client (e.g. Claude Code / Claude Desktop).",
+  "type": "module",
+  "bin": {
+    "linkedin-bridge": "server.js"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "LI_BRIDGE_LOG=debug node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.0.0",
+    "ws": "^8.18.0"
+  }
+}

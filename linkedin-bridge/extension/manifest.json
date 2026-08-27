@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "LinkedIn Bridge (personal)",
+  "version": "0.1.0",
+  "description": "Relays throttled, human-paced LinkedIn actions from a local MCP bridge, using your own logged-in session. Personal use only.",
+  "permissions": ["scripting", "tabs", "alarms", "storage"],
+  "host_permissions": ["https://www.linkedin.com/*"],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "LinkedIn Bridge",
+    "default_popup": "popup.html"
+  }
+}

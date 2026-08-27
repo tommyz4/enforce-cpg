@@ -1,0 +1,61 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <style>
+    :root { color-scheme: light dark; }
+    body { font: 13px/1.4 system-ui, sans-serif; width: 280px; margin: 0; padding: 14px; }
+    h1 { font-size: 14px; margin: 0 0 10px; }
+    .row { display: flex; align-items: center; justify-content: space-between; margin: 8px 0; }
+    .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; margin-right: 6px; vertical-align: middle; }
+    .ok { background: #2e7d32; } .bad { background: #c62828; }
+    button { font: inherit; padding: 6px 10px; border-radius: 6px; border: 1px solid #8888; background: #0a66c2; color: #fff; cursor: pointer; }
+    button.secondary { background: transparent; color: inherit; }
+    button:disabled { opacity: .5; cursor: default; }
+    .muted { opacity: .7; }
+    .armbar { margin: 10px 0; padding: 10px; border: 1px solid #8884; border-radius: 8px; }
+    details { margin-top: 10px; }
+    input { width: 100%; box-sizing: border-box; padding: 4px 6px; margin: 3px 0 8px; font: inherit; }
+    .warn { font-size: 11px; opacity: .75; margin-top: 12px; }
+    #countdown { font-variant-numeric: tabular-nums; }
+  </style>
+</head>
+<body>
+  <h1>LinkedIn Bridge</h1>
+
+  <div class="row">
+    <span><span id="dot" class="dot bad"></span><span id="connText">disconnected</span></span>
+    <span class="muted" id="endpoint"></span>
+  </div>
+
+  <div class="armbar">
+    <div class="row" style="margin-top:0">
+      <strong>Sending</strong>
+      <span id="armState" class="muted">read-only</span>
+    </div>
+    <div class="row">
+      <button id="armBtn">Arm sending (5 min)</button>
+      <button id="disarmBtn" class="secondary" disabled>Disarm</button>
+    </div>
+    <div class="muted" id="countdown"></div>
+  </div>
+
+  <details>
+    <summary>Connection settings</summary>
+    <label>Host</label>
+    <input id="host" value="127.0.0.1">
+    <label>Port</label>
+    <input id="port" type="number" value="8731">
+    <label>Token (optional, must match LI_BRIDGE_TOKEN)</label>
+    <input id="token" placeholder="leave blank if unset">
+    <button id="saveBtn" class="secondary">Save &amp; reconnect</button>
+  </details>
+
+  <div class="warn">
+    Drives your own logged-in session against LinkedIn's private API. Personal,
+    human-paced use only — automated access is against LinkedIn's User Agreement.
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
