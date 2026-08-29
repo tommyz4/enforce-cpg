@@ -109,7 +109,7 @@ async function handleRpc(msg) {
       return;
     }
     if (result.ok) safeSend({ type: 'result', id, ok: true, data: result });
-    else safeSend({ type: 'result', id, ok: false, error: result.error || 'page error', data: result });
+    else safeSend({ type: 'result', id, ok: false, error: result.error || 'page error', signal: result.signal, data: result });
   } catch (e) {
     safeSend({ type: 'result', id, ok: false, error: String(e && e.message ? e.message : e) });
   }

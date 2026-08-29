@@ -23,6 +23,28 @@ export const config = {
   minDelayMs: num('LI_MIN_DELAY_MS', 4000),
   maxDelayMs: num('LI_MAX_DELAY_MS', 11000),
 
+  // Burst control: no more than `burstMax` requests may leave within any
+  // `burstWindowMs` rolling window. This is what stops a steady 4-11s metronome
+  // from firing 30 requests in a row — humans do a few things, then stop.
+  burstMax: num('LI_BURST_MAX', 8),
+  burstWindowMs: num('LI_BURST_WINDOW_MS', 120000), // 2 min
+
+  // Human-like irregularity: roughly every `longPauseEvery` requests, insert a
+  // much longer pause (a "coffee break") instead of the usual short delay.
+  longPauseEvery: num('LI_LONG_PAUSE_EVERY', 7),
+  longPauseMinMs: num('LI_LONG_PAUSE_MIN_MS', 25000),
+  longPauseMaxMs: num('LI_LONG_PAUSE_MAX_MS', 70000),
+
+  // Circuit breaker: if LinkedIn returns a rate-limit (429/999) or a challenge/
+  // auth-wall, ALL requests are refused for this cooldown. Backing off the
+  // moment LinkedIn pushes back is the single most important anti-flag behavior.
+  breakerCooldownMs: num('LI_BREAKER_COOLDOWN_MS', 15 * 60 * 1000), // 15 min
+
+  // Optional active-hours window in the machine's local time, "startHour-endHour"
+  // (24h). Outside it, requests are refused so the tool isn't active at 3am.
+  // Empty = disabled (operates any time). Example: LI_ACTIVE_HOURS=8-23
+  activeHours: process.env.LI_ACTIVE_HOURS || '',
+
   // Rolling caps. Reads and writes are budgeted separately; writes are rare.
   readsPerHour: num('LI_READS_PER_HOUR', 45),
   readsPerDay: num('LI_READS_PER_DAY', 250),

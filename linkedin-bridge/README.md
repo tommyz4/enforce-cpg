@@ -87,21 +87,43 @@ Ask your assistant:
 - To send: first press **Arm sending** in the popup, then "Reply to
   conversation `<id>` with '…' and confirm."
 
-## Pacing & limits
+## Pacing & anti-flag behavior
 
-Everything flows through one serial queue in the bridge. Between every request
-it waits a randomized delay, and it enforces rolling caps. Defaults (override
-via env — see `bridge/config.js`):
+Everything flows through one serial queue in the bridge (never more than one
+request in flight). Rate limiting is necessary but **not** what keeps an account
+safe — machine-like regularity, 24/7 activity, and ignoring pushback are what
+get accounts flagged. So the queue does four things beyond simple caps:
+
+1. **Randomized pacing** — a random gap between every request.
+2. **Burst control** — at most `burstMax` requests per rolling `burstWindow`, so
+   a steady gap can't fire dozens back-to-back.
+3. **Periodic long pauses** — roughly every Nth request takes a much longer
+   "coffee break," breaking the metronome pattern.
+4. **Circuit breaker** — the instant LinkedIn returns a rate-limit (`429`/`999`)
+   or a challenge/auth-wall, *all* requests are refused for a cooldown. This is
+   the most important one: backing off when LinkedIn pushes back is what keeps a
+   throttle from becoming a flag. Breaker state shows up in `linkedin_status`.
+
+Optionally, an **active-hours window** refuses requests outside set local hours
+so nothing runs overnight.
+
+Defaults (override via env — see `bridge/config.js`):
 
 | Setting | Env var | Default |
 |---------|---------|---------|
 | Min/max delay between requests | `LI_MIN_DELAY_MS` / `LI_MAX_DELAY_MS` | 4s / 11s |
+| Burst cap / window | `LI_BURST_MAX` / `LI_BURST_WINDOW_MS` | 8 per 2 min |
+| Long pause: every Nth / min / max | `LI_LONG_PAUSE_EVERY` / `_MIN_MS` / `_MAX_MS` | 7th / 25s / 70s |
+| Breaker cooldown | `LI_BREAKER_COOLDOWN_MS` | 15 min |
+| Active hours (local, `start-end`) | `LI_ACTIVE_HOURS` | disabled (any time) |
 | Reads per hour | `LI_READS_PER_HOUR` | 45 |
 | Reads per day | `LI_READS_PER_DAY` | 250 |
 | Writes per day | `LI_WRITES_PER_DAY` | 15 |
 
-Raising these to run outreach at scale is exactly what gets accounts flagged.
-Don't.
+For your first desktop run, the shipped defaults are a sane, conservative
+starting point. If you want to be extra cautious, lower `LI_READS_PER_HOUR` and
+set e.g. `LI_ACTIVE_HOURS=8-23`. Raising these to run outreach at scale is
+exactly what gets accounts flagged. Don't.
 
 ## When something stops working (endpoint tuning)
 

@@ -43,8 +43,9 @@ export function injectedVoyager(method, params) {
     const text = await res.text();
     let json = null;
     try { json = text ? JSON.parse(text) : null; } catch { /* leave as text */ }
-    if (!res.ok) {
-      return { ok: false, error: `HTTP ${res.status}`, status: res.status, body: json || text.slice(0, 400) };
+    const signal = classify(res, text);
+    if (!res.ok || signal) {
+      return { ok: false, error: `HTTP ${res.status}`, status: res.status, signal, body: json || text.slice(0, 400) };
     }
     return { ok: true, json };
   }
@@ -59,13 +60,30 @@ export function injectedVoyager(method, params) {
     const text = await res.text();
     let json = null;
     try { json = text ? JSON.parse(text) : null; } catch { /* ignore */ }
-    if (!res.ok) {
-      return { ok: false, error: `HTTP ${res.status}`, status: res.status, body: json || text.slice(0, 400) };
+    const signal = classify(res, text);
+    if (!res.ok || signal) {
+      return { ok: false, error: `HTTP ${res.status}`, status: res.status, signal, body: json || text.slice(0, 400) };
     }
     return { ok: true, json };
   }
 
   const enc = encodeURIComponent;
+
+  // Classify a failed/suspicious response so the bridge's circuit breaker can
+  // stop everything when LinkedIn pushes back.
+  //   429, 999   -> 'ratelimited'
+  //   401/403, or a redirect to an auth-wall/checkpoint/challenge -> 'challenge'
+  function classify(res, text) {
+    const url = res.url || '';
+    if (res.status === 429 || res.status === 999) return 'ratelimited';
+    if (res.status === 401 || res.status === 403) return 'challenge';
+    if (/\/(authwall|checkpoint|challenge|uas\/login)/i.test(url)) return 'challenge';
+    // 200 but the body is a login HTML page (session expired mid-flight).
+    if (res.ok && typeof text === 'string' && /<html/i.test(text) && /login|checkpoint/i.test(text)) {
+      return 'challenge';
+    }
+    return null;
+  }
 
   // --- request routing -----------------------------------------------------
   async function run() {

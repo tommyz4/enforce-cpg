@@ -96,8 +96,13 @@ class ExtensionHub {
       if (!p) return;
       clearTimeout(p.timer);
       this.pending.delete(msg.id);
-      if (msg.ok) p.resolve(msg.data);
-      else p.reject(new Error(msg.error || 'extension reported an error'));
+      if (msg.ok) {
+        p.resolve(msg.data);
+      } else {
+        const err = new Error(msg.error || 'extension reported an error');
+        if (msg.signal) err.signal = msg.signal; // 'ratelimited' | 'challenge'
+        p.reject(err);
+      }
     }
   }
 
@@ -143,8 +148,9 @@ class Queue {
     const run = async () => {
       if (Date.now() > deadline) throw new Error('queue wait exceeded; request abandoned');
 
-      const budget = this.throttle.checkBudget(isWrite);
-      if (!budget.ok) throw new Error(`rate limit: ${budget.reason}`);
+      // Preflight: circuit breaker, then active-hours, then rolling budgets.
+      const pre = this.throttle.preflight(isWrite);
+      if (!pre.ok) throw new Error(`rate limit: ${pre.reason}`);
 
       if (isWrite && !this.hub.armed) {
         throw new Error(
@@ -160,7 +166,20 @@ class Queue {
       this.throttle.markDispatched();
 
       log('info', `dispatch ${method}`, params ? shallow(params) : '');
-      const data = await this.hub.rpc(method, params);
+      let data;
+      try {
+        data = await this.hub.rpc(method, params);
+      } catch (err) {
+        // LinkedIn pushed back: stop everything for the cooldown window.
+        if (err && err.signal) {
+          this.throttle.tripBreaker(
+            err.signal === 'challenge'
+              ? 'LinkedIn served a challenge/auth-wall'
+              : 'LinkedIn returned a rate-limit response');
+          log('warn', `circuit breaker tripped (${err.signal}); pausing all requests`);
+        }
+        throw err;
+      }
       this.throttle.record(isWrite);
       return data;
     };
